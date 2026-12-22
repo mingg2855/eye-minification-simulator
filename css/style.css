@@ -215,6 +215,9 @@ select:disabled, input:disabled { opacity: 0.5; cursor: not-allowed; }
 .sample-chip { position: absolute; right: 8px; bottom: 8px; font-size: 11.5px; font-weight: 700; padding: 5px 9px; border-radius: 999px; background: rgba(255, 255, 255, 0.88); color: var(--sticker-ink); pointer-events: none; z-index: 3; }
 .live-chip { position: absolute; right: 8px; bottom: 8px; display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 700; line-height: 1; padding: 6px 9px; border-radius: 999px; background: rgba(13, 16, 34, 0.8); color: #fff; pointer-events: none; z-index: 3; }
 .live-chip i { width: 8px; height: 8px; border-radius: 50%; background: #ff4d5e; }
+/* 카메라를 한 장으로 볼 때: 사진 위에서 바로 쓰기 전·후를 바꿔 본다 */
+.flip-btn { position: absolute; right: 8px; top: 8px; z-index: 5; min-height: 34px; padding: 0 13px; border: 0; border-radius: 999px; background: #fff; color: var(--sticker-ink); font-size: 13px; font-weight: 800; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28); cursor: pointer; }
+.flip-btn:active { transform: translateY(1px); }
 .divider, .slider-input { display: none; }
 
 .viewer[data-mode="slider"], .viewer[data-mode="blink"], .viewer[data-mode="adjust"] { grid-template-columns: minmax(0, 1fr); max-width: calc(74vh * var(--ar, 0.8)); margin-inline: auto; width: 100%; }
@@ -296,6 +299,12 @@ select:disabled, input:disabled { opacity: 0.5; cursor: not-allowed; }
 /* 휴대폰: 인화지가 화면의 60%보다 낮으면 화면 위에 붙여 두고, 아래 값을 바꾸면서 바로 본다.
    붙어 있는 동안에는 둘레를 바탕색으로 가려서, 밑으로 지나가는 칸이 모서리 밖으로 비치지 않게 한다. */
 @media (max-width: 999px) {
+  /* 사진 칸이 화면 높이의 3분의 2를 넘지 않게 폭을 줄인다(넘으면 붙여 둘 수 없어서 값을 바꾸는 동안 사진이 안 보인다).
+     주소창이 보일 때의 높이(svh)로 재서, 주소창이 들어가고 나올 때 크기가 출렁이지 않게 한다. */
+  .viewer[data-mode="side"][data-zoom="face"] { max-width: calc((62vh - 150px) * 1.6 + 6px); max-width: calc((62svh - 150px) * 1.6 + 6px); margin-inline: auto; width: 100%; }
+  .viewer[data-zoom="eyes"] { max-width: calc((62vh - 150px) * 1.2); max-width: calc((62svh - 150px) * 1.2); margin-inline: auto; width: 100%; }
+  .print[data-live="1"] .viewer[data-mode="blink"][data-zoom="face"], .print[data-live="1"] .viewer[data-mode="slider"][data-zoom="face"] { max-width: calc((68vh - 104px) * var(--ar, 1)); max-width: calc((68svh - 104px) * var(--ar, 1)); }
+  .print[data-live="1"] .verdict-line small, .print[data-live="1"] .size-meter { display: none; }
   .print[data-sticky="1"] { position: sticky; top: 6px; z-index: 6; }
   .print[data-stuck="1"] { box-shadow: 0 0 0 40px var(--bg); clip-path: inset(-6px calc(-1 * var(--gutter)) -10px); }
 }
@@ -363,13 +372,13 @@ details[open] > summary::after { content: "−"; }
 .rx thead small { display: block; font-weight: 600; letter-spacing: 0.02em; }
 .rx tbody th b { display: inline-grid; place-items: center; width: 24px; height: 24px; margin-right: 6px; border-radius: 8px; background: var(--cobalt-soft); color: var(--ink); font-size: 12px; font-weight: 800; }
 .rx td { padding: 3px 0 3px 6px; }
-.rx select { width: 100%; min-width: 0; padding: 0 4px; }
+.rx select, .rx input[type="number"] { width: 100%; min-width: 0; padding: 0 6px; }
 .dial { width: 104px; height: 60px; flex: none; }
 /* 첫 화면의 난시·난시 축(양쪽 눈이 같을 때) */
 .cyl-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px 12px; margin-top: 12px; }
 .cyl-picks { display: flex; gap: 10px; flex: 1 1 auto; min-width: 0; max-width: 228px; }
 .pick { display: grid; gap: 4px; flex: 1 1 0; min-width: 0; font-size: 12.5px; font-weight: 700; color: var(--ink-2); white-space: nowrap; }
-.pick select { width: 100%; min-width: 0; }
+.pick select, .pick input[type="number"] { width: 100%; min-width: 0; }
 .cyl-row .dial { width: 84px; height: 49px; }
 
 .frame-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }

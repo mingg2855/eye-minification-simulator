@@ -49,6 +49,7 @@
   function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
   function num(v, lo, hi, def) { v = +v; return isFinite(v) ? clamp(v, lo, hi) : def; }
   function quarter(v) { return Math.round(v * 4) / 4; }
+  function cent(v) { return Math.round(v * 100) / 100 || 0; }
   /* SVG 요소에는 hidden 속성(property)이 없어서 attribute 로 다룬다 */
   function setHidden(el, on) { if (on) el.setAttribute('hidden', ''); else el.removeAttribute('hidden'); }
   function narrow() { return window.matchMedia && window.matchMedia('(max-width: 699px)').matches; }
@@ -117,9 +118,9 @@
     ['R', 'L'].forEach(function (k) {
       var r = s.rx && s.rx[k];
       if (!r) return;
-      d.rx[k].S = -quarter(num(-r.S, 0, 12, 4));
-      d.rx[k].C = -quarter(num(-r.C, 0, 4, 0));
-      d.rx[k].axis = clamp(Math.round(num(r.axis, 5, 180, 180) / 5) * 5, 5, 180);
+      d.rx[k].S = -cent(num(-r.S, 0, 12, 4));
+      d.rx[k].C = -cent(num(-r.C, 0, 4, 0));
+      d.rx[k].axis = clamp(Math.round(num(r.axis, 1, 180, 180)), 1, 180);
     });
     d.linked = s.linked !== false;
     if (Optics.LENSES.some(function (l) { return l.key === s.lensKey; })) d.lensKey = s.lensKey;
@@ -172,22 +173,19 @@
   }
 
   /* ── 조작 패널 만들기 ──────────────────────────────────────────────── */
-  function fillSelect(sel, values, label) {
-    values.forEach(function (v) { sel.appendChild(h('option', { value: v.value, text: label(v.n) })); });
+  /* 도수 칸에 친 글자 → 값. 오목렌즈만 다루므로 부호 없이 넣어도 음수로 읽는다. 읽을 수 없으면 null(앞의 값을 그대로 둔다) */
+  function readDiopter(text, max) {
+    var n = parseFloat(String(text).replace(',', '.').replace('\u2212', '-'));
+    if (!isFinite(n)) return null;
+    return -cent(Math.min(max, Math.abs(n))) || 0;
+  }
+  function readAxis(text) {
+    var n = Math.round(parseFloat(String(text).replace(',', '.')));
+    if (!isFinite(n)) return null;
+    n = ((n % 180) + 180) % 180;
+    return n || 180;
   }
   function buildControls() {
-    var sph = [], cyl = [], axes = [], i;
-    for (i = 0; i <= 48; i++) sph.push({ n: -i * 0.25, value: (-i * 0.25).toFixed(2) });
-    for (i = 0; i <= 16; i++) cyl.push({ n: -i * 0.25, value: (-i * 0.25).toFixed(2) });
-    for (i = 5; i <= 180; i += 5) axes.push({ n: i, value: String(i) });
-    ['R', 'L'].forEach(function (k) {
-      fillSelect($('rx' + k + 'S'), sph, fmtNum);
-      fillSelect($('rx' + k + 'C'), cyl, fmtNum);
-      fillSelect($('rx' + k + 'A'), axes, function (n) { return n + '°'; });
-    });
-    fillSelect($('cylQuick'), cyl, function (n) { return n ? fmtNum(n) : '없음'; });
-    fillSelect($('axisQuick'), axes, function (n) { return n + '°'; });
-
     var seg = $('lensSeg');
     Optics.LENSES.forEach(function (l) {
       seg.appendChild(h('button', { type: 'button', 'data-key': l.key, 'aria-pressed': 'false' }, [
@@ -294,20 +292,27 @@
   }
 
   /* ── 비교 화면 ─────────────────────────────────────────────────────── */
+  /* 카메라를 켠 동안의 보기 방식은 따로 둔다(끄면 사진을 보던 방식으로 돌아가고, 저장되지도 않는다).
+     카메라는 거울처럼 얼굴 전체를 보는 것이 먼저라서 '얼굴'로 시작하고, 좁은 화면에서는 한 장을 크게 보여 준다. */
+  function viewMode() { return live ? live.mode : state.view.mode; }
+  function viewZoom() { return live ? live.zoom : state.view.zoom; }
+  function liveFaceAr() { return narrow() && viewMode() !== 'side' ? 1 : 0.8; }
   function applyView() {
-    var v = $('viewer'), mode = adjust ? 'adjust' : state.view.mode;
+    var v = $('viewer'), mode = adjust ? 'adjust' : viewMode();
     v.setAttribute('data-mode', mode);
-    v.setAttribute('data-zoom', state.view.zoom);
-    setHidden($('blinkBar'), mode !== 'blink');
+    v.setAttribute('data-zoom', viewZoom());
+    if (live) $('viewerCard').setAttribute('data-live', '1'); else $('viewerCard').removeAttribute('data-live');
+    setHidden($('blinkBar'), mode !== 'blink' || !!live);
+    setHidden($('flipBtn'), mode !== 'blink' || !live);
     setHidden($('adjustBar'), mode !== 'adjust');
     setHidden($('adjustLayer'), mode !== 'adjust');
     setHidden($('outlineLegend'), !state.view.outline || mode === 'adjust');
     if (mode !== 'blink') { stopBlink(); v.setAttribute('data-show', 'after'); }
-    Array.prototype.forEach.call($('modeSeg').children, function (b) { b.setAttribute('aria-pressed', String(!adjust && b.getAttribute('data-mode') === state.view.mode)); });
-    Array.prototype.forEach.call($('zoomSeg').children, function (b) { b.setAttribute('aria-pressed', String(!adjust && b.getAttribute('data-zoom') === state.view.zoom)); });
+    Array.prototype.forEach.call($('modeSeg').children, function (b) { b.setAttribute('aria-pressed', String(!adjust && b.getAttribute('data-mode') === viewMode())); });
+    Array.prototype.forEach.call($('zoomSeg').children, function (b) { b.setAttribute('aria-pressed', String(!adjust && b.getAttribute('data-zoom') === viewZoom())); });
     v.style.setProperty('--pos', state.view.pos + '%');
     $('sliderPos').value = String(state.view.pos);
-    $('blinkBtn').textContent = v.getAttribute('data-show') === 'before' ? '쓴 후 보기' : '쓰기 전 보기';
+    $('blinkBtn').textContent = $('flipBtn').textContent = v.getAttribute('data-show') === 'before' ? '쓴 후 보기' : '쓰기 전 보기';
     if (photo) paint();
     updateSticky();
   }
@@ -323,7 +328,7 @@
       total += gap * Math.max(0, shown - 1);
       if (total <= room) stage.setAttribute('data-sticky', '1');
       else if (!adjust && card.offsetHeight <= room) card.setAttribute('data-sticky', '1');
-    } else if (!adjust && card.offsetHeight < window.innerHeight * 0.6) {
+    } else if (!adjust && card.offsetHeight < window.innerHeight * (live ? 0.72 : 0.66)) {
       card.setAttribute('data-sticky', '1');
     }
     updateStuck();
@@ -343,7 +348,7 @@
   function toggleBlink() {
     var v = $('viewer'), next = v.getAttribute('data-show') === 'before' ? 'after' : 'before';
     v.setAttribute('data-show', next);
-    $('blinkBtn').textContent = next === 'before' ? '쓴 후 보기' : '쓰기 전 보기';
+    $('blinkBtn').textContent = $('flipBtn').textContent = next === 'before' ? '쓴 후 보기' : '쓰기 전 보기';
   }
 
   function cropRect(zoom) {
@@ -352,6 +357,9 @@
     if (!(faceW > g.pdPx * 1.4)) faceW = g.pdPx * 2.2;
     var ar, w, cy;
     if (zoom === 'eyes') { ar = 2.4; w = faceW * 1.06; cy = g.mid.y + faceW * 0.025; }
+    else if (live && photo.kind === 'camera') {       // 카메라: 머리 전체(머리카락 위부터 턱 아래까지)가 들어오게 넉넉히
+      ar = liveFaceAr(); w = faceW * (ar >= 1 ? 2.1 : 1.8); cy = g.mid.y - faceW * 0.04;
+    }
     else { ar = 0.8; w = faceW * 1.5; cy = g.mid.y + faceW * 0.14; }
     var hh = w / ar;
     if (w > W) { w = W; hh = w / ar; }
@@ -362,7 +370,7 @@
     if (adjust) return adjust.crop;
     if (live && live.crop && photo.kind === 'camera') return live.crop;
     if (photo.detecting) return { x: 0, y: 0, w: photo.canvas.width, h: photo.canvas.height };
-    return cropRect(state.view.zoom);
+    return cropRect(viewZoom());
   }
   function drawPane(cv, src, crop) {
     var cssW = cv.parentNode.clientWidth || 320;
@@ -907,10 +915,24 @@
     setHidden($('liveChip'), !on);
     if (on) { setHidden($('sampleChip'), true); setHidden($('btnAdjust'), true); }
   }
+  /* 다른 앱 안에서 열린 화면(카카오톡 등)인지. 이런 곳은 허용해도 카메라가 안 켜지거나 응답이 없는 일이 있다 */
+  function inAppName() {
+    var ua = (window.navigator && window.navigator.userAgent) || '';
+    if (/KAKAOTALK/i.test(ua)) return '카카오톡';
+    if (/NAVER\(inapp/i.test(ua)) return '네이버 앱';
+    if (/Instagram/i.test(ua)) return '인스타그램';
+    if (/FBAN|FBAV|FB_IAB|Line\/|DaumApps|BAND\//i.test(ua)) return '앱';
+    return '';
+  }
+  function inAppHint(app) { return app + ' 안에서 연 화면이라 카메라가 막혔을 수 있어요. 오른쪽 아래 ⋮(아이폰은 공유 단추)에서 다른 브라우저로 열어 주세요.'; }
+  function onClaude() { return !!(window.claude && typeof window.claude.use === 'function'); }
   function camErrorText(err) {
-    var name = err && err.name;
+    var name = err && err.name, app = inAppName();
     if (name === 'NotFoundError' || name === 'OverconstrainedError' || name === 'DevicesNotFoundError') return '카메라를 찾지 못했어요. 사진을 올려서 볼 수 있어요.';
     if (name === 'NotReadableError' || name === 'TrackStartError') return '카메라를 열지 못했어요. 다른 앱이 카메라를 쓰고 있는지 확인해 주세요.';
+    if ((name === 'NotAllowedError' || name === 'SecurityError') && app) return inAppHint(app);
+    if ((name === 'NotAllowedError' || name === 'SecurityError') && !onClaude())    // 보통 웹사이트: 허용 창에서 거절했거나 브라우저 설정에서 막혀 있다
+      return '카메라가 막혀 있어요. 주소창의 자물쇠(사이트 설정)에서 카메라를 허용한 뒤 다시 눌러 주세요.';
     if ((name === 'NotAllowedError' || name === 'SecurityError') && !camAsked)      // 처음: 허용을 묻는 창이 떠 있을 수 있다(허용하면 화면이 새로 열리는 곳도 있다)
       return '카메라를 아직 쓸 수 없어요. 허용할지 묻는 창이 뜨면 허용한 뒤 \'카메라 켜기\'를 한 번 더 눌러 주세요.';
     return '여기서는 카메라를 쓸 수 없어요. 사진을 올려서 볼 수 있어요.';
@@ -922,9 +944,15 @@
     exitAdjust();
     setStatus(''); setNow('카메라 켜는 중…');
     camFlag(true);                           // 허용 창에서 허용하면 화면이 새로 열리는 곳이 있다. 그때 한 번 더 누르라고 알려 주려고 적어 둔다
+    var slow = setTimeout(function () {      // 한참 응답이 없으면(허용 창을 못 봤거나, 앱 안 브라우저가 답을 안 주는 경우) 무엇을 하면 되는지 알려 준다
+      if (!camStarting || token !== loadToken) return;
+      var app = inAppName();
+      setStatus(app ? inAppHint(app) : '카메라를 써도 되는지 묻는 창이 보이면 허용을 눌러 주세요.');
+    }, 7000);
     try {
       await Live.start({ onFrame: liveFrame, onEnd: liveEnded });
     } catch (err) {
+      clearTimeout(slow);
       var refused = err && (err.name === 'NotAllowedError' || err.name === 'SecurityError');
       camStarting = false;
       if (!refused || camAsked) camFlag(false);                 // 처음 거절된 것이면 적어 둔 채로 둔다(허용 뒤 새로 열린 화면에서 안내하려고)
@@ -932,10 +960,12 @@
       if (refused) camAsked = true;
       return;
     }
+    clearTimeout(slow);
     camStarting = false; camFlag(false);
     if (token !== loadToken) { Live.stop(); return; }          // 켜지는 사이에 다른 사진을 골랐다
-    live = { prev: prev, crop: null, follow: false, key: '', seen: 0, lastDom: 0, tPrev: 0, said: null, pd: 0, vd: 0 };
-    camUI(true);
+    live = { prev: prev, crop: null, follow: false, key: '', seen: 0, lastDom: 0, tPrev: 0, said: null, pd: 0, vd: 0, zoom: 'face', mode: narrow() ? 'blink' : state.view.mode };
+    stopBlink(); $('viewer').setAttribute('data-show', 'after');
+    camUI(true); applyView();
     setNow('카메라'); setStatus('');
     if (!twoColumns() && $('viewerCard').scrollIntoView) $('viewerCard').scrollIntoView({ block: 'nearest' });
   }
@@ -945,7 +975,7 @@
     var was = live;
     live = null;
     Live.stop();
-    camUI(false);
+    camUI(false); stopBlink(); $('viewer').setAttribute('data-show', 'after'); applyView();
     $('busyChip').textContent = BUSY_TEXT; setHidden($('busyChip'), true);
     return was;
   }
@@ -991,10 +1021,10 @@
   /* 카메라 화면에서 보여 줄 범위. 얼굴을 장면마다 정확히 가운데로 당기면 배경이 떨리고, 고개를 움직여도 화면이 그대로라 어색하다.
      그래서 범위를 붙잡아 두고, 얼굴이 가운데에서 꽤 벗어나거나 크기가 많이 달라졌을 때만 부드럽게 다시 맞춘다. */
   function liveCrop(dt) {
-    var W = photo.canvas.width, H = photo.canvas.height, zoom = state.view.zoom, key = zoom + ':' + W + 'x' + H, c = live.crop;
+    var W = photo.canvas.width, H = photo.canvas.height, zoom = viewZoom(), far = liveFaceAr(), key = zoom + ':' + far + ':' + W + 'x' + H, c = live.crop;
     if (photo.detecting) {
       if (c && live.key === key) return;                         // 얼굴을 놓친 동안에는 보던 범위 그대로
-      var ar = zoom === 'eyes' ? 2.4 : 0.8, w = Math.min(W, H * ar), hh = w / ar;
+      var ar = zoom === 'eyes' ? 2.4 : far, w = Math.min(W, H * ar), hh = w / ar;
       live.crop = { x: (W - w) / 2, y: (H - hh) / 2, w: w, h: hh }; live.key = key; live.follow = true;
       return;
     }
@@ -1577,17 +1607,20 @@
     on('modeSeg', 'click', function (e) {
       var b = e.target.closest('button'); if (!b) return;
       if (adjust) adjust = null;
-      state.view.mode = b.getAttribute('data-mode'); applyView(); schedule();
-      if (state.view.mode === 'blink' && !calmMotion()) startBlink();
+      if (live) live.mode = b.getAttribute('data-mode'); else state.view.mode = b.getAttribute('data-mode');
+      applyView(); schedule();
+      if (viewMode() === 'blink' && !live && !calmMotion()) startBlink();
     });
     on('zoomSeg', 'click', function (e) {
       var b = e.target.closest('button'); if (!b) return;
       if (adjust) adjust = null;
-      state.view.zoom = b.getAttribute('data-zoom'); applyView(); schedule();
+      if (live) live.zoom = b.getAttribute('data-zoom'); else state.view.zoom = b.getAttribute('data-zoom');
+      applyView(); schedule();
     });
     on('optOutline', 'change', function (e) { state.view.outline = e.target.checked; applyView(); schedule(); });
     on('sliderPos', 'input', function (e) { state.view.pos = +e.target.value; $('viewer').style.setProperty('--pos', state.view.pos + '%'); queueSave(); });
     on('blinkBtn', 'click', function () { stopBlink(); toggleBlink(); });
+    on('flipBtn', 'click', function () { stopBlink(); toggleBlink(); });
     on('blinkAuto', 'change', function (e) { if (e.target.checked) startBlink(); else stopBlink(); });
     on('deep', 'toggle', function () { if ($('deep').open) renderDeep(); });
 
@@ -1625,12 +1658,16 @@
       if (state.linked) state.rx.L = clone(state.rx.R);
       syncRx(); schedule();
     });
-    on('cylQuick', 'change', function (e) { state.rx.R.C = parseFloat(e.target.value) || 0; afterRx('R'); });
-    on('axisQuick', 'change', function (e) { state.rx.R.axis = parseInt(e.target.value, 10) || 180; afterRx('R'); });
+    function typed(id, k, field, read) {         // 직접 넣는 칸: 칸을 벗어나거나 Enter를 누르면 반영하고, 읽을 수 없는 글자면 앞의 값으로 되돌린다
+      on(id, 'change', function (e) { var v = read(e.target.value); if (v !== null) state.rx[k][field] = v; afterRx(k); });
+      on(id, 'keydown', function (e) { if (e.key === 'Enter') e.target.blur(); });
+    }
+    typed('cylQuick', 'R', 'C', function (t) { return readDiopter(t, 4); });
+    typed('axisQuick', 'R', 'axis', readAxis);
     ['R', 'L'].forEach(function (k) {
-      on('rx' + k + 'S', 'change', function (e) { state.rx[k].S = parseFloat(e.target.value) || 0; afterRx(k); });
-      on('rx' + k + 'C', 'change', function (e) { state.rx[k].C = parseFloat(e.target.value) || 0; afterRx(k); });
-      on('rx' + k + 'A', 'change', function (e) { state.rx[k].axis = parseInt(e.target.value, 10) || 180; afterRx(k); });
+      typed('rx' + k + 'S', k, 'S', function (t) { return readDiopter(t, 12); });
+      typed('rx' + k + 'C', k, 'C', function (t) { return readDiopter(t, 4); });
+      typed('rx' + k + 'A', k, 'axis', readAxis);
     });
     function afterRx(k) {
       if (state.linked && k === 'R') state.rx.L = clone(state.rx.R);
