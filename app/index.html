@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ko">
+<html lang="ko" data-ui="classic">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -12,6 +12,9 @@
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
+
+<!-- 새 화면: 사진·영상이 화면을 가득 채우고 그 위에 단추가 뜬다(app.js가 비교 사진 칸을 이 안으로 옮긴다). 주소 끝에 ?ui=classic 을 붙이면 예전 화면 -->
+<div class="screen" id="screen"></div>
 
 <header class="top">
   <div class="top-in">
@@ -33,7 +36,8 @@
   </div>
 </header>
 
-<div class="wrap">
+<div class="wrap" id="sheet">
+  <div class="sheet-bar" id="sheetBar"><b>더보기</b><button type="button" class="btn" id="sheetClose">닫기</button></div>
   <main class="layout">
    <div class="bench">
 
@@ -87,6 +91,53 @@
             <button type="button" class="btn" id="adjustCancel">취소</button>
           </div>
         </div>
+        <!-- 새 화면에서 사진 위에 뜨는 단추들 -->
+        <div class="hud" id="hud" hidden>
+          <div class="hud-src">
+            <button type="button" class="hud-pill" id="hudCam" hidden>카메라 켜기</button>
+            <label class="hud-pill" for="fileInput" id="hudPhoto">사진 올리기</label>
+            <button type="button" class="hud-pill" id="hudSample" hidden>예시 얼굴</button>
+          </div>
+          <div class="hud-side">
+            <button type="button" class="hud-ic" id="hudBefore" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="3.5"/><path d="M12 4.5v15M7 12h2M15 12h2"/></svg><span>쓰기 전</span></button>
+            <button type="button" class="hud-ic" id="hudShot" hidden><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.6l1.2-2h5.4l1.2 2h1.6A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5z"/><circle cx="12" cy="12.5" r="3.4"/></svg><span>저장</span></button>
+            <button type="button" class="hud-ic" id="hudSkin" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l1.7 4.3 4.3 1.7-4.3 1.7L12 15.5l-1.7-4.3L6 9.5l4.3-1.7z"/><path d="M18.5 15.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg><span>피부 보정</span></button>
+            <button type="button" class="hud-ic" id="hudMore"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h9M17 8h3M4 16h3M11 16h9"/><circle cx="15" cy="8" r="2"/><circle cx="9" cy="16" r="2"/></svg><span>더보기</span></button>
+          </div>
+          <p class="hud-status" id="hudStatus" role="status"></p>
+          <div class="hud-bottom" id="hudBottom">
+            <div class="hud-rx" role="group" aria-label="근시 도수">
+              <span class="hud-rx-name">도수</span>
+              <button type="button" class="hud-step" id="hudMinus" aria-label="도수 세게">−</button>
+              <output id="hudRx">−4.00</output>
+              <button type="button" class="hud-step" id="hudPlus" aria-label="도수 약하게">+</button>
+              <button type="button" class="hud-chip" id="hudAstig" aria-expanded="false">난시</button>
+            </div>
+            <div class="hud-rx hud-rx2" id="hudAstigRow" role="group" aria-label="난시" hidden>
+              <span class="hud-rx-name">난시</span>
+              <button type="button" class="hud-step" id="hudCylMinus" aria-label="난시 세게">−</button>
+              <output id="hudCyl">0.00</output>
+              <button type="button" class="hud-step" id="hudCylPlus" aria-label="난시 약하게">+</button>
+              <span class="hud-rx-name">축</span>
+              <button type="button" class="hud-step" id="hudAxMinus" aria-label="축 줄이기">−</button>
+              <output id="hudAx">180</output>
+              <button type="button" class="hud-step" id="hudAxPlus" aria-label="축 늘리기">+</button>
+            </div>
+            <div class="hud-tabs" role="group" aria-label="안경 고르기">
+              <button type="button" id="hudTabBase" aria-pressed="true">안경테</button>
+              <button type="button" id="hudTabReco" aria-pressed="false">내게 어울리는 테</button>
+            </div>
+            <div class="rail-box" id="baseBox">
+              <div class="rail" id="hudRail" role="group" aria-label="안경테 모양"></div>
+              <p class="rail-label"><b id="hudLabel"></b><span class="swatches mini" id="hudColors" role="group" aria-label="안경테 색상"></span></p>
+            </div>
+            <div class="rail-box" id="recoPanel" hidden>
+              <p class="tone-line" id="toneLine" role="status"></p>
+              <div class="rail" id="recoRail" role="group" aria-label="추천 안경테"></div>
+              <p class="rail-label" id="recoLabel"></p>
+            </div>
+          </div>
+        </div>
       </div>
 
       <div class="viewbar">
@@ -98,6 +149,9 @@
         <div class="seg" role="group" aria-label="보는 범위" id="zoomSeg">
           <button type="button" data-zoom="face" aria-pressed="true">얼굴</button>
           <button type="button" data-zoom="eyes" aria-pressed="false">눈만</button>
+        </div>
+        <div class="seg" role="group" aria-label="보정">
+          <button type="button" id="skinBtn" aria-pressed="false">피부 보정</button>
         </div>
       </div>
 
@@ -197,6 +251,16 @@
         <div class="swatches" id="colorRow" role="group" aria-label="안경테 색상"></div>
       </section>
 
+      <section class="card step" id="recoCard">
+        <div class="step-head">
+          <h2><b>5</b>추천</h2>
+          <p class="now" id="recoNow"></p>
+        </div>
+        <div class="row"><button type="button" class="btn btn-primary" id="btnTone">내게 어울리는 테 찾기</button></div>
+        <div id="recoSlot"></div>
+        <p class="fine">얼굴 색(피부·눈썹·눈동자)으로 퍼스널컬러를 어림해요. 조명에 따라 달라질 수 있어요.</p>
+      </section>
+
       <details class="card more">
         <summary>세부 조정</summary>
         <div class="field">
@@ -238,6 +302,7 @@
           <label class="check"><input type="checkbox" id="optDepth" checked> 얼굴 굴곡 반영 <small>눈꼬리처럼 깊은 곳은 더 줄어듦</small></label>
           <label class="check"><input type="checkbox" id="optEdge" checked> 렌즈 가장자리 두께 표현</label>
           <label class="check"><input type="checkbox" id="optBeforeFrame"> 쓰기 전에도 같은 테(도수 없는 렌즈) 씌우기</label>
+          <label class="check"><input type="checkbox" id="optSkin"> 피부 보정 <small>잡티를 눌러 매끈하게</small></label>
         </fieldset>
         <div class="row reset-row">
           <button type="button" class="btn btn-quiet" id="btnReset">설정을 처음 값으로</button>
@@ -449,12 +514,15 @@
 
 <script src="js/optics.js"></script>
 <script src="js/frames.js"></script>
+<script src="js/catalog.js"></script>
 <script src="js/face-detect.js"></script>
 <script src="js/sample-face.js"></script>
 <script src="js/render.js"></script>
 <script src="js/sim.js"></script>
 <script src="js/live.js"></script>
 <script src="js/iris-measure.js"></script>
+<script src="js/tone.js"></script>
+<script src="js/skin.js"></script>
 <script src="js/charts.js"></script>
 <script src="js/app.js"></script>
 </body>

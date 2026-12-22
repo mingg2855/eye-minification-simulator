@@ -19,7 +19,7 @@ let count = 0;
 
 html = html.replace(/<link rel="stylesheet" href="(css\/[^"]+)">/g, (m, p) => { count++; return '<style>\n' + read(p).replace(/<\/style/gi, '<\\/style') + '\n</style>'; });
 html = html.replace(/<script src="(js\/[^"]+)"><\/script>/g, (m, p) => { count++; return '<script>\n/* ── ' + p + ' ── */\n' + inlineJs(read(p)) + '\n</script>'; });
-if (count !== 11) { console.error('expected 11 inlined files, got ' + count); process.exit(1); }
+if (count !== 14) { console.error('expected 14 inlined files, got ' + count); process.exit(1); }
 if (/(src|href)="(js|css|vendor)\//.test(html)) { console.error('a local file reference is left'); process.exit(1); }
 
 if (embed) {

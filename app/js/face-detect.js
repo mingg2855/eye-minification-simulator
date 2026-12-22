@@ -192,6 +192,21 @@
   var EYE_B = { iris: 473, ring: [474, 475, 476, 477], top: 386, bottom: 374, c1: 263, c2: 362,
     contour: [362, 398, 384, 385, 386, 387, 388, 466, 263, 249, 390, 373, 374, 380, 381, 382] };
 
+  /* 피부색 재기와 피부 보정에 쓰는 얼굴 점(MediaPipe 얼굴 메시 번호). get(i) → {x, y} (픽셀) */
+  var MESH = {
+    oval: [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109],
+    lips: [61, 146, 91, 181, 84, 17, 314, 405, 321, 375, 291, 409, 270, 269, 267, 0, 37, 39, 40, 185],
+    browA: [70, 63, 105, 66, 107, 55, 65, 52, 53, 46],
+    browB: [300, 293, 334, 296, 336, 285, 295, 282, 283, 276],
+    cheekA: [50, 101, 118, 205], cheekB: [280, 330, 347, 425], forehead: [151, 9, 108, 337]
+  };
+  function meshOf(get) {
+    function poly(ids) { return ids.map(function (i) { var q = get(i); return [q.x, q.y]; }); }
+    function mean(ids) { var x = 0, y = 0; ids.forEach(function (i) { var q = get(i); x += q.x; y += q.y; }); return { x: x / ids.length, y: y / ids.length }; }
+    return { oval: poly(MESH.oval), lips: poly(MESH.lips), browA: poly(MESH.browA), browB: poly(MESH.browB),
+             cheekA: mean(MESH.cheekA), cheekB: mean(MESH.cheekB), forehead: mean(MESH.forehead) };
+  }
+
   function fromLandmarks(lm, W, H) {
     if (!lm || lm.length < 478) return null;
     function P(i) { return { x: lm[i].x * W, y: lm[i].y * H, z: lm[i].z * W }; }
@@ -241,6 +256,7 @@
       warnings: []
     };
     finalize(g);
+    g.mesh = meshOf(P);
     g.bridgeAhead = bridgeAhead; g.vdEst = vdFromBridge(bridgeAhead);
     var left = g.mid.x - g.faceL.x, right = g.faceR.x - g.mid.x;
     if (left > 0 && right > 0) {
@@ -359,7 +375,7 @@
     genericDepth: genericDepth, genericDepthSamples: genericDepthSamples, depthAt: depthAt,
     finalize: finalize, rescale: rescale, manualGeometry: manualGeometry, guessGeometry: guessGeometry,
     vdFromBridge: vdFromBridge, bridgeAheadOf: bridgeAheadOf, headBackAxis: headBackAxis, BRIDGE: BRIDGE, LIDS: LIDS, VD_BASE: VD_BASE, BRIDGE_BASE: BRIDGE_BASE, VD_SLOPE: VD_SLOPE,
-    fromLandmarks: fromLandmarks, load: load, detect: detect,
+    fromLandmarks: fromLandmarks, meshOf: meshOf, MESH: MESH, load: load, detect: detect,
     loadVideo: loadVideo, track: track,
     loadedFrom: function () { return loadedFrom; }
   };
