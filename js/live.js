@@ -11,6 +11,9 @@
  *   · 축척(mm/px)도 장면마다 홍채 지름을 재지 않고 "홍채 반지름 ÷ 두 눈 사이 거리"(사람마다 일정)를 익혀서 쓴다.
  *     눈을 깜빡이거나 홍채 점이 흔들려도 안경 크기가 출렁이지 않는다.
  *   · 고개를 돌리면 안경면도 같이 돌린다(geometry.pose). 안경은 눈보다 앞에 있어서 고개를 돌린 쪽으로 조금 더 나간다.
+ *
+ * 느린 기기: 한 장면에서 가장 오래 걸리는 일이 얼굴 찾기다(작업 해상도를 낮춰도 줄지 않는다). 그래서 장면이 밀리기 시작하면
+ * 얼굴 찾기를 두세 장면에 한 번만 하고, 사이 장면은 앞의 두 번에서 본 움직임을 이어 그린다(Tracker.predict).
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory(require('./face-detect.js'));
@@ -69,6 +72,7 @@
   function Tracker() {
     this.smooth = new Smoother(N);
     this.raw = new Float64Array(N * 3);
+    this.last = new Float64Array(N * 3); this.prev = new Float64Array(N * 3); this.pred = new Float64Array(N * 3);   // 얼굴을 찾은 마지막 두 장면(걸러 낸 뒤의 점)
     this.reset();
   }
   Tracker.prototype.reset = function () {
@@ -78,9 +82,10 @@
     this.pitch0 = 0; this.nP = 0;            // 평소 고개 숙임(이 값을 정면으로 본다)
     this.bridge = 0; this.nB = 0;            // 코허리가 눈꺼풀보다 앞으로 나온 거리 ÷ 두 눈 사이 거리(렌즈와 눈 사이 거리 어림에 쓴다)
     this.t = 0;
+    this.nSeen = 0; this.tLast = 0; this.tPrev = 0;
   };
   /* 크기만 바뀐 같은 영상(작업 해상도를 낮췄을 때): 익힌 값은 그대로 두고 필터만 다시 시작 */
-  Tracker.prototype.resized = function () { this.smooth.reset(); };
+  Tracker.prototype.resized = function () { this.smooth.reset(); this.nSeen = 0; };
 
   function learn(n, dt, tau) { return Math.max(Math.min(1, dt / tau), 1 / n); }   // 처음에는 평균, 그다음에는 천천히 따라가기
 
@@ -92,11 +97,30 @@
     var unit = Math.hypot((raw[789] + raw[1086]) - (raw[99] + raw[399]), (raw[790] + raw[1087]) - (raw[100] + raw[400])) / 2;   // 263,362 − 33,133
     var dt = this.t ? clamp(t - this.t, 0.001, 0.2) : 0.033;
     this.t = t;
+    var fresh = !this.smooth.ready || !(t - this.smooth.t < 0.4) || !(t > this.smooth.t);    // 필터가 새로 시작하는 장면
     var P = this.smooth.push(raw, t, unit);
+    if (fresh) this.nSeen = 0;
+    if (this.nSeen) { this.prev.set(this.last); this.tPrev = this.tLast; }
+    this.last.set(P); this.tLast = t; this.nSeen++;
     return this.build(P, W, H, dt);
   };
 
-  Tracker.prototype.build = function (P, W, H, dt) {
+  /* 얼굴을 찾지 않은 장면: 마지막 두 번 사이의 움직임을 그대로 이어서 지금 자리를 어림한다. 익히는 값은 건드리지 않는다.
+   * 이어 가는 시간은 그 두 번 사이 간격의 1.5배까지만(그보다 오래면 거기서 멈춘다). 본 것이 한 번뿐이거나 오래됐으면 마지막 자리 그대로. */
+  var PREDICT_MAX_GAP = 0.25, PREDICT_HOLD = 0.4;
+  Tracker.prototype.predict = function (W, H, t) {
+    if (!this.nSeen || !(t >= this.tLast) || t - this.tLast > PREDICT_HOLD) return null;
+    var P = this.last, span = this.tLast - this.tPrev;
+    if (this.nSeen >= 2 && span > 0.001 && span <= PREDICT_MAX_GAP) {
+      var r = clamp((t - this.tLast) / span, 0, 1.5), a = this.last, b = this.prev, o = this.pred;
+      for (var i = 0; i < N * 3; i++) o[i] = a[i] + r * (a[i] - b[i]);
+      P = o;
+    }
+    return this.build(P, W, H, 0, true);
+  };
+
+  /* frozen: 어림한 점으로 그릴 때. 익히는 값(축척, 눈동자 자리, 평소 숙임, 코허리)을 바꾸지 않는다 */
+  Tracker.prototype.build = function (P, W, H, dt, frozen) {
     function X(i) { return P[i * 3]; }
     function Y(i) { return P[i * 3 + 1]; }
     function Z(i) { return P[i * 3 + 2]; }
@@ -126,7 +150,8 @@
      * 사진 모드도 정면이라고 보고 그리기 때문이다. 좌우 돌림은 얼굴이 좌우 대칭이라 그대로 쓴다. */
     var yaw = -Math.asin(clamp(ex[2], -1, 1));
     var pitchRaw = Math.atan2(ey[2], ez[2]);
-    if (!this.nP) { this.pitch0 = pitchRaw; this.nP = 1; }
+    if (frozen) { if (!this.nP) return null; }
+    else if (!this.nP) { this.pitch0 = pitchRaw; this.nP = 1; }
     else if (Math.abs(yaw) < 0.35) { this.nP++; this.pitch0 += learn(this.nP, dt, TAU_PITCH) * (pitchRaw - this.pitch0); }
     var cb = Math.cos(this.pitch0), sb = Math.sin(this.pitch0);
     var ey2 = [cb * ey[0] - sb * ez[0], cb * ey[1] - sb * ez[1], cb * ey[2] - sb * ez[2]];
@@ -150,16 +175,17 @@
     }
     var openA = openness(EYE_A), openB = openness(EYE_B), eyesOpen = openA > 0.15 && openB > 0.15;
     var kNow = (irisR(EYE_A) + irisR(EYE_B)) / 2 / span;
-    if (!this.nK) { this.K = kNow; this.nK = 1; }
+    if (frozen) { if (!this.nK) return null; }
+    else if (!this.nK) { this.K = kNow; this.nK = 1; }
     else if (eyesOpen && Math.abs(yaw) < 0.21 && Math.abs(pitch) < 0.26) { this.nK++; this.K += learn(this.nK, dt, this.nK > 150 ? TAU_K_LATE : TAU_K) * (kNow - this.K); }
     if (!(this.K > 0.03 && this.K < 0.3)) return null;
     var mmPerPx = IRIS_MM / (2 * this.K * span);
 
     /* 정면을 볼 때의 눈동자 자리 = 렌즈 광학 중심이 놓일 자리 */
     var det = ex[0] * ey2[1] - ey2[0] * ex[1];
-    var canLearn = eyesOpen && det > 0.5 && Math.abs(yaw) < 0.44;
+    var canLearn = !frozen && eyesOpen && det > 0.5 && Math.abs(yaw) < 0.44;
     function anchor(def, c, off) {
-      if (canLearn || !off.n) {
+      if (canLearn || (!off.n && !frozen)) {
         var dx = (X(def.iris) - c[0]) / span - IRIS_DEPTH * ez2[0], dy = (Y(def.iris) - c[1]) / span - IRIS_DEPTH * ez2[1];
         var u = (dx * ey2[1] - ey2[0] * dy) / det, v = (ex[0] * dy - dx * ex[1]) / det;
         if (isFinite(u) && isFinite(v)) {
@@ -203,7 +229,7 @@
     });
     /* 코허리가 눈꺼풀 가운데보다 머리 앞쪽으로 나온 거리(사진 모드와 같은 계산). 사람마다 정해진 값이므로 정면에 가까울 때만 조금씩 익힌다 */
     var bNow = FaceDetect.bridgeAheadOf(function (m) { return [X(m), Y(m), Z(m)]; }) / span;
-    if (isFinite(bNow)) {
+    if (isFinite(bNow) && !frozen) {
       if (!this.nB) { this.bridge = bNow; this.nB = 1; }
       else if (eyesOpen && Math.abs(yaw) < 0.21 && Math.abs(pitch) < 0.26) { this.nB++; this.bridge += learn(this.nB, dt, TAU_BRIDGE) * (bNow - this.bridge); }
     }
@@ -262,7 +288,8 @@
     cam = {
       stream: stream, video: video, canvas: canvas, ctx: canvas.getContext('2d', { willReadFrequently: true }),
       tracker: new Tracker(), opts: opts || {}, engine: 'loading', k: 1, fails: 0, tSeen: 0,
-      frames: 0, slow: 0, ms: 0, fps: 0, tPrev: 0, handle: 0, watch: 0, useVfc: typeof video.requestVideoFrameCallback === 'function'
+      frames: 0, slow: 0, ms: 0, fps: 0, tPrev: 0, handle: 0, watch: 0, useVfc: typeof video.requestVideoFrameCallback === 'function',
+      every: forced || 1, since: 0, face: false, warm: 0, msDet: 0, msRest: 0, nD: 0, nR: 0, calm: 0
     };
     var mine = cam;
     stream.getVideoTracks().forEach(function (tr) { tr.addEventListener('ended', function () { if (cam === mine) end('ended'); }); });
@@ -303,30 +330,70 @@
       x.setTransform(-1, 0, 0, 1, W, 0);                       // 거울처럼 좌우를 뒤집는다
       x.drawImage(v, 0, 0, W, H);
       x.setTransform(1, 0, 0, 1, 0, 0);
-      var geom = null;
+      var geom = null, tDet = 0, detected = false;
       if (c.engine === 'ready') {
-        var lm = null;
-        try { lm = FaceDetect.track(c.canvas, t0); c.fails = 0; }
-        catch (err) { if (++c.fails >= 8) c.engine = 'failed'; }
-        if (lm) { geom = c.tracker.update(lm, W, H, t0 / 1000); c.tSeen = t0; }
-        else if (c.tSeen && t0 - c.tSeen > 1500) { c.tracker.reset(); c.tSeen = 0; }      // 한동안 얼굴이 없었으면 다른 사람일 수 있다. 처음부터 다시 익힌다
+        if (++c.since >= c.every) {
+          /* 얼굴 찾기 */
+          c.since = 0; detected = true;
+          var lm = null, d0 = performance.now();
+          try { lm = FaceDetect.track(c.canvas, t0); c.fails = 0; }
+          catch (err) { if (++c.fails >= 8) c.engine = 'failed'; }
+          if (lm) { geom = c.tracker.update(lm, W, H, t0 / 1000); c.tSeen = t0; }
+          else if (c.tSeen && t0 - c.tSeen > 1500) { c.tracker.reset(); c.tSeen = 0; }      // 한동안 얼굴이 없었으면 다른 사람일 수 있다. 처음부터 다시 익힌다
+          c.face = !!geom;
+          tDet = performance.now() - d0;
+        } else if (c.face) {
+          geom = c.tracker.predict(W, H, t0 / 1000);             // 찾지 않는 장면: 앞의 움직임을 이어 그린다
+        }
       }
-      if (c.opts.onFrame) c.opts.onFrame(c.canvas, geom, { engine: c.engine, t: t0 });
+      if (c.opts.onFrame) c.opts.onFrame(c.canvas, geom, { engine: c.engine, t: t0, predicted: !detected && !!geom });
     } catch (err) {
       if (typeof console !== 'undefined') console.error(err);
     }
     if (cam !== c) return;                                      // onFrame 안에서 꺼졌다
-    /* 속도: 한 장면 처리 시간이 길면 작업 해상도를 낮춘다(다시 올리지는 않는다) */
     var t1 = performance.now(), ms = t1 - t0;
     c.ms += (ms - c.ms) * (c.frames ? 0.1 : 1);
     if (c.tPrev) { var gap = t0 - c.tPrev; if (gap > 0) c.fps += (1000 / gap - c.fps) * (c.frames > 1 ? 0.1 : 1); }
     c.tPrev = t0; c.frames++;
     if (c.engine === 'ready') {
-      c.slow = c.ms > 55 ? c.slow + 1 : 0;
-      if (c.slow > 45 && c.k > 0.5 && Math.min(vw, vh) * c.k > 300) { c.k = Math.max(0.5, c.k - 0.25); c.slow = 0; }
+      /* 얼굴 찾기에 든 시간과 나머지(영상 옮기기 + 그리기)를 따로 잰다. 처음 몇 번은 엔진이 덜 데워져 느리므로 버린다 */
+      /* 단계를 바꾼 직후에는 평균부터 다시 내고(1/n), 그다음에는 천천히 따라간다 */
+      if (detected && c.warm < WARMUP) c.warm++;
+      else {
+        if (detected) c.msDet += (tDet - c.msDet) * Math.max(0.12, 1 / ++c.nD);
+        if (c.nD) { c.msRest += (ms - tDet - c.msRest) * Math.max(0.12, 1 / ++c.nR); adapt(c, vw, vh); }
+      }
     }
     next();
   }
+
+  /* 속도 맞추기. 한 장면에 드는 시간 = 나머지 + 얼굴 찾기 ÷ (몇 장면에 한 번 찾는지).
+   *   1) 50 ms를 넘으면(초당 20장면 아래) 얼굴을 두 장면에 한 번만 찾는다. 화질은 그대로다.
+   *   2) 그래도 62 ms를 넘으면 작업 해상도를 3/4로, 다음에는 세 장면에 한 번, 70 ms를 넘으면 해상도를 절반으로.
+   *   3) 여유가 생기면(한 단계 자주 찾아도 34 ms 아래인 상태가 3초) 얼굴 찾기만 다시 자주 한다. 해상도는 올리지 않는다(오르내리면 화면이 출렁인다). */
+  var WARMUP = 4, forced = 0;
+  function adapt(c, vw, vh) {
+    if (forced) { c.every = forced; return; }
+    if (c.nR < 8 || c.nD < 3) return;                           // 바꾼 뒤 새로 잰 값이 모일 때까지 기다린다
+    var avg = c.msRest + c.msDet / c.every;
+    function canShrink(to) { return c.k > to && Math.min(vw, vh) * to >= 300; }
+    c.slow = avg > 50 ? c.slow + 1 : 0;
+    if (c.slow >= 4) {
+      var changed = true;
+      if (c.every < 2) c.every = 2;
+      else if (avg > 62 && canShrink(0.75)) c.k = 0.75;
+      else if (avg > 62 && c.every < 3) c.every = 3;
+      else if (avg > 70 && canShrink(0.5)) c.k = 0.5;
+      else changed = false;
+      if (changed) { c.slow = 0; c.calm = 0; c.nR = 0; c.nD = 0; }
+      return;
+    }
+    if (c.every > 1 && c.msRest + c.msDet / (c.every - 1) < 34) {
+      if (++c.calm >= 90) { c.every--; c.calm = 0; c.nR = 0; c.nD = 0; }
+    } else c.calm = 0;
+  }
+  /* 시험용: 얼굴을 n장면에 한 번만 찾게 고정한다(0이면 자동) */
+  function force(n) { forced = n > 0 ? Math.round(n) : 0; if (cam) { cam.every = forced || 1; cam.since = 0; } }
 
   function release() {
     var c = cam;
@@ -362,11 +429,12 @@
     return c;
   }
   function stats() {
-    return cam ? { fps: cam.fps, ms: cam.ms, width: cam.canvas.width, height: cam.canvas.height, scale: cam.k, frames: cam.frames, engine: cam.engine } : null;
+    return cam ? { fps: cam.fps, ms: cam.ms, width: cam.canvas.width, height: cam.canvas.height, scale: cam.k, frames: cam.frames, engine: cam.engine,
+      every: cam.every, msDet: cam.msDet, msRest: cam.msRest } : null;
   }
 
   return {
     Smoother: Smoother, Tracker: Tracker, SMOOTH: SMOOTH,
-    supported: supported, active: active, start: start, stop: stop, snapshot: snapshot, stats: stats
+    supported: supported, active: active, start: start, stop: stop, snapshot: snapshot, stats: stats, force: force
   };
 });
