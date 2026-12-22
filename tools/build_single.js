@@ -6,10 +6,11 @@
 const fs = require('fs');
 const path = require('path');
 
-const APP = path.join(__dirname, '..', 'app');
+const APP = process.env.APP ? path.resolve(process.env.APP) : path.join(__dirname, '..', 'app');
 const [out, flag] = process.argv.slice(2);
 if (!out) { console.error('usage: node build_single.js <out.html> [--embed]'); process.exit(1); }
 const embed = flag === '--embed';
+const WANT = +process.env.COUNT || 14;
 
 const read = p => fs.readFileSync(path.join(APP, p), 'utf8');
 const inlineJs = s => s.replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\!--');
@@ -19,7 +20,7 @@ let count = 0;
 
 html = html.replace(/<link rel="stylesheet" href="(css\/[^"]+)">/g, (m, p) => { count++; return '<style>\n' + read(p).replace(/<\/style/gi, '<\\/style') + '\n</style>'; });
 html = html.replace(/<script src="(js\/[^"]+)"><\/script>/g, (m, p) => { count++; return '<script>\n/* ── ' + p + ' ── */\n' + inlineJs(read(p)) + '\n</script>'; });
-if (count !== 14) { console.error('expected 14 inlined files, got ' + count); process.exit(1); }
+if (count !== WANT) { console.error('expected ' + WANT + ' inlined files, got ' + count); process.exit(1); }
 if (/(src|href)="(js|css|vendor)\//.test(html)) { console.error('a local file reference is left'); process.exit(1); }
 
 if (embed) {

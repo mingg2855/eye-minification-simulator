@@ -1,4 +1,4 @@
-// 지금 화면의 카메라에서 추천과 피부 보정 확인. node classic_cam.js [phone|pc]
+// 지금 화면의 카메라에서 추천과 얼굴 그림 다듬기 확인. node classic_cam.js [phone|pc]
 const { chromium } = require('playwright-core');
 (async () => {
   const phone = process.argv[2] !== 'pc', tag = phone ? 'phone' : 'pc';
@@ -16,8 +16,8 @@ const { chromium } = require('playwright-core');
   console.log('tone(camera)', await page.evaluate(() => document.getElementById('toneLine').innerText.replace(/\n/g, ' ')));
   await page.locator('#recoRail .rail-btn').nth(0).click(); await page.waitForTimeout(500);
   console.log('picked', await page.evaluate(() => document.getElementById('recoLabel').innerText.replace(/\n/g, ' ').slice(0, 90)));
-  await page.click('#skinBtn'); await page.waitForTimeout(5000); const b = await st();
-  console.log('skin off', JSON.stringify(a), '→ on', JSON.stringify(b));
+  await page.waitForTimeout(5000); const b = await st();
+  console.log('처음', JSON.stringify(a), '→ 5초 뒤', JSON.stringify(b));
   await page.evaluate(() => window.scrollTo(0, 0)); await page.waitForTimeout(300);
   await page.screenshot({ path: `out/cc_${tag}.png` });
   await page.click('#btnCamOff').catch(async () => { await page.click('#btnCam'); }); await page.waitForTimeout(800);

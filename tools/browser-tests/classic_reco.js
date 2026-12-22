@@ -1,4 +1,4 @@
-// 지금 화면에서 추천 칸과 피부 보정 확인. node classic_reco.js <name> [w h] (env IMG, DARK)
+// 지금 화면에서 추천 칸과 얼굴 그림 다듬기 확인. node classic_reco.js <name> [w h] (env IMG, DARK)
 const { chromium } = require('playwright-core');
 (async () => {
   const name = process.argv[2] || 'cr', w = +process.argv[3] || 1366, h = +process.argv[4] || 900, phone = w < 700;
@@ -20,13 +20,12 @@ const { chromium } = require('playwright-core');
   await page.screenshot({ path: `out/${name}_1reco.png` });
   await page.evaluate(() => window.scrollTo(0, 0)); await page.waitForTimeout(300);
   await page.screenshot({ path: `out/${name}_2top.png` });
-  await page.click('#skinBtn'); await page.waitForTimeout(900);
-  console.log('skin btn', await page.getAttribute('#skinBtn', 'aria-pressed'), '| rail', await page.evaluate(() => Array.from(document.querySelectorAll('#recoRail .rail-btn')).findIndex(b => b.getAttribute('aria-pressed') === 'true') + ' scroll ' + document.getElementById('recoRail').scrollLeft));
+  console.log('rail', await page.evaluate(() => Array.from(document.querySelectorAll('#recoRail .rail-btn')).findIndex(b => b.getAttribute('aria-pressed') === 'true') + ' scroll ' + document.getElementById('recoRail').scrollLeft));
   await page.evaluate(() => window.scrollTo(0, 0)); await page.waitForTimeout(300);
   await page.screenshot({ path: `out/${name}_3skin.png` });
   await page.screenshot({ path: `out/${name}_4full.png`, fullPage: true });
   console.log('overflow', await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), '| errors', errs.filter(e => !/TensorFlow|XNNPACK|GL version|gl_context|Graph successfully/.test(e)));
   await page.reload(); await page.waitForTimeout(1200);
-  console.log('after reload: frame', await page.evaluate(() => document.getElementById('frameNow') ? document.getElementById('frameNow').textContent : ''), '| skin', await page.evaluate(() => document.getElementById('optSkin').checked));
+  console.log('after reload: frame', await page.evaluate(() => document.getElementById('frameNow') ? document.getElementById('frameNow').textContent : ''));
   await browser.close();
 })().catch(e => { console.error('FAILED', e); process.exit(1); });

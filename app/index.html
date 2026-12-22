@@ -101,7 +101,6 @@
           <div class="hud-side">
             <button type="button" class="hud-ic" id="hudBefore" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="3.5"/><path d="M12 4.5v15M7 12h2M15 12h2"/></svg><span>쓰기 전</span></button>
             <button type="button" class="hud-ic" id="hudShot" hidden><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.6l1.2-2h5.4l1.2 2h1.6A2.5 2.5 0 0 1 20 8.5v8A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5z"/><circle cx="12" cy="12.5" r="3.4"/></svg><span>저장</span></button>
-            <button type="button" class="hud-ic" id="hudSkin" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l1.7 4.3 4.3 1.7-4.3 1.7L12 15.5l-1.7-4.3L6 9.5l4.3-1.7z"/><path d="M18.5 15.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg><span>피부 보정</span></button>
             <button type="button" class="hud-ic" id="hudMore"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h9M17 8h3M4 16h3M11 16h9"/><circle cx="15" cy="8" r="2"/><circle cx="9" cy="16" r="2"/></svg><span>더보기</span></button>
           </div>
           <p class="hud-status" id="hudStatus" role="status"></p>
@@ -149,9 +148,6 @@
         <div class="seg" role="group" aria-label="보는 범위" id="zoomSeg">
           <button type="button" data-zoom="face" aria-pressed="true">얼굴</button>
           <button type="button" data-zoom="eyes" aria-pressed="false">눈만</button>
-        </div>
-        <div class="seg" role="group" aria-label="보정">
-          <button type="button" id="skinBtn" aria-pressed="false">피부 보정</button>
         </div>
       </div>
 
@@ -302,7 +298,6 @@
           <label class="check"><input type="checkbox" id="optDepth" checked> 얼굴 굴곡 반영 <small>눈꼬리처럼 깊은 곳은 더 줄어듦</small></label>
           <label class="check"><input type="checkbox" id="optEdge" checked> 렌즈 가장자리 두께 표현</label>
           <label class="check"><input type="checkbox" id="optBeforeFrame"> 쓰기 전에도 같은 테(도수 없는 렌즈) 씌우기</label>
-          <label class="check"><input type="checkbox" id="optSkin"> 피부 보정 <small>잡티를 눌러 매끈하게</small></label>
         </fieldset>
         <div class="row reset-row">
           <button type="button" class="btn btn-quiet" id="btnReset">설정을 처음 값으로</button>
