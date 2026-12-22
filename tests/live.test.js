@@ -274,5 +274,63 @@ function moved(yaw, pitch, roll, scale, dx, dy) {
   ok('영상: 많이 돌아앉아 있는 동안은 어림값을 내지 않는다', turnedAway.vdEst === 0 && Math.abs(turnedAway.yaw) > 12, [turnedAway.vdEst, turnedAway.yaw]);
 }
 
+/* ── 느린 기기: 얼굴을 찾지 않은 장면을 앞의 움직임으로 이어 그리기(Tracker.predict) ─── */
+{
+  const tr = new Live.Tracker();
+  ok('이어 그리기: 본 적이 없으면 없음', tr.predict(W, H, 100) === null);
+  settle(tr, base, 90);                                                    // 가만히 3초(익히는 값이 자리 잡음), 마지막 장면 t = 100 + 89/30
+  const tEnd = 100 + 89 / 30;
+  const still = tr.predict(W, H, tEnd + 1 / 30), gLast = tr.update(toLm(base), W, H, tEnd + 2 / 30);
+  ok('이어 그리기: 가만히 있으면 같은 자리', near(still.eyes.L.pupil.x, gLast.eyes.L.pupil.x, 0.01) && near(still.eyes.R.pupil.y, gLast.eyes.R.pupil.y, 0.01),
+    [still.eyes.L.pupil.x, gLast.eyes.L.pupil.x]);
+  ok('이어 그리기: 축척·눈 사이 거리도 같음', near(still.mmPerPx, gLast.mmPerPx, 1e-6) && near(still.pdMm, gLast.pdMm, 0.01), [still.mmPerPx, gLast.mmPerPx]);
+
+  // 일정한 속도로 옆으로 움직이는 얼굴(초당 눈 사이 거리의 1.5배쯤)을 두 장면에 한 번만 본다. 사이 장면을 이어 그린 자리와 실제 자리의 차이
+  const speed = 150, dtF = 1 / 30;                                         // px/s
+  const at = f => base.map(mover(rot(0, 0, 0), 1, speed * f * dtF, 0));
+  const tr2 = new Live.Tracker(); settle(tr2, base, 90);
+  const full = new Live.Tracker(); settle(full, base, 90);
+  let worst = 0, worstHold = 0, t0 = 100 + 90 / 30, lastSeen = null;
+  for (let f = 0; f < 60; f++) {
+    const t = t0 + f * dtF, truth = full.update(toLm(at(f)), W, H, t);      // 장면마다 본 경우
+    if (f % 2 === 0) { lastSeen = tr2.update(toLm(at(f)), W, H, t); continue; }
+    const g = tr2.predict(W, H, t);
+    if (f > 20) {
+      worst = Math.max(worst, Math.abs(g.eyes.L.pupil.x - truth.eyes.L.pupil.x));
+      worstHold = Math.max(worstHold, Math.abs(lastSeen.eyes.L.pupil.x - truth.eyes.L.pupil.x));
+    }
+  }
+  ok('이어 그리기: 움직일 때 실제 자리와 0.5 px 안쪽', worst < 0.5, worst);
+  ok('이어 그리기: 앞 장면 자리에 그냥 두는 것보다 훨씬 가깝다', worst < worstHold / 5 && worstHold > 3, [worst, worstHold]);
+
+  // 익히는 값은 건드리지 않는다
+  const snap = JSON.stringify([tr2.K, tr2.nK, tr2.offA, tr2.offB, tr2.pitch0, tr2.nP, tr2.bridge, tr2.nB]);
+  for (let k = 1; k <= 5; k++) tr2.predict(W, H, tr2.tLast + k * 0.01);
+  ok('이어 그리기: 익힌 값이 그대로', JSON.stringify([tr2.K, tr2.nK, tr2.offA, tr2.offB, tr2.pitch0, tr2.nP, tr2.bridge, tr2.nB]) === snap);
+
+  // 너무 멀리 이어 가지 않는다: 두 번 사이 간격의 1.5배에서 멈추고, 0.4초가 넘으면 내지 않는다
+  const gA = tr2.predict(W, H, tr2.tLast + 0.1), gB = tr2.predict(W, H, tr2.tLast + 0.3);
+  ok('이어 그리기: 간격의 1.5배에서 멈춤', near(gA.eyes.L.pupil.x, gB.eyes.L.pupil.x, 1e-9) && near(gA.eyes.L.pupil.x - lastSeen.eyes.L.pupil.x, speed * 2 * dtF * 1.5, 0.6),
+    [gA.eyes.L.pupil.x - lastSeen.eyes.L.pupil.x, speed * 2 * dtF * 1.5]);
+  ok('이어 그리기: 오래되면 없음', tr2.predict(W, H, tr2.tLast + 0.5) === null && tr2.predict(W, H, tr2.tLast - 0.1) === null);
+
+  // 띄엄띄엄 본 경우(간격 0.25초 초과)와 한 번만 본 경우는 마지막 자리 그대로
+  const tr3 = new Live.Tracker(); settle(tr3, base, 60);
+  const g1 = tr3.update(toLm(at(30)), W, H, 100 + 60 / 30 + 0.3);
+  const hold = tr3.predict(W, H, tr3.tLast + 0.05);
+  ok('이어 그리기: 띄엄띄엄 봤으면 마지막 자리 그대로', near(hold.eyes.L.pupil.x, g1.eyes.L.pupil.x, 1e-9), [hold.eyes.L.pupil.x, g1.eyes.L.pupil.x]);
+  const tr4 = new Live.Tracker(); const only = tr4.update(toLm(base), W, H, 50);
+  const one = tr4.predict(W, H, 50.05);
+  ok('이어 그리기: 한 번만 봤으면 그 자리', !!one && near(one.eyes.L.pupil.x, only.eyes.L.pupil.x, 1e-9));
+  tr4.update(toLm(base), W, H, 50.033); tr4.resized();
+  ok('이어 그리기: 작업 해상도가 바뀌면 다시 볼 때까지 없음', tr4.predict(W, H, 50.05) === null);
+  tr4.update(toLm(base), W, H, 50.066);
+  ok('이어 그리기: 다시 보면 나옴', !!tr4.predict(W, H, 50.08));
+  // 필터가 새로 시작한 뒤(0.4초 넘게 끊김)에는 그 전 장면과 이어 붙이지 않는다
+  const tr5 = new Live.Tracker(); settle(tr5, base, 30);
+  const far = tr5.update(toLm(at(60)), W, H, 100 + 30 / 30 + 1.0), after = tr5.predict(W, H, tr5.tLast + 0.03);
+  ok('이어 그리기: 끊겼다 다시 본 첫 장면은 그 자리', near(after.eyes.L.pupil.x, far.eyes.L.pupil.x, 1e-9), [after.eyes.L.pupil.x, far.eyes.L.pupil.x]);
+}
+
 console.log(pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

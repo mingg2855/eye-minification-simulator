@@ -1,5 +1,5 @@
 // 카메라 실시간: 가짜 카메라 영상(장면 번호가 적혀 있음)으로 안경 자리의 떨림과 뒤처짐을 잰다(시험용).
-// node cam_lag.js [mjpeg] [초]
+// node cam_lag.js [mjpeg] [초]      EVERY=2 를 앞에 붙이면 얼굴을 두 장면에 한 번만 찾을 때의 값
 const { chromium } = require('playwright-core');
 const fs = require('fs');
 (async () => {
@@ -26,6 +26,7 @@ const fs = require('fs');
   await page.evaluate(() => { try { localStorage.clear(); } catch (e) {} });
   await page.reload({ waitUntil: 'load' });
   await page.waitForTimeout(500);
+  if (+process.env.EVERY) await page.evaluate(n => window.Live.force(n), +process.env.EVERY);     // 얼굴을 n장면에 한 번만 찾게 고정(느린 기기 흉내)
   await page.click('#btnCam');
   await page.waitForFunction(() => !document.getElementById('liveChip').hidden && document.getElementById('busyChip').hidden, null, { timeout: 30000 });
   const rows = await page.evaluate(async (secs) => {
