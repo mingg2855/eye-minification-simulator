@@ -290,12 +290,27 @@
     };
   }
 
+  /* 피부색을 잴 자리(그림에 맞춰 손으로 잡은 값, mm). 사진에서는 얼굴 인식이 같은 이름의 점을 준다 */
+  function mesh() {
+    function q(x, y) { return [OX + x * S, OY + y * S]; }
+    function o(x, y) { return { x: OX + x * S, y: OY + y * S }; }
+    var oval = [];
+    for (var i = 0; i < 36; i++) {
+      var t = 2 * Math.PI * i / 36, cx = Math.sin(t), cy = -Math.cos(t);
+      oval.push(q(66 * cx * (cy > 0 ? 1 - 0.28 * cy * cy : 1), cy > 0 ? 14 + 76 * cy : 14 + 70 * cy));
+    }
+    function brow(k) { return [q(k * 15, -21), q(k * 30, -23.5), q(k * 46, -21), q(k * 46, -18.5), q(k * 30, -20), q(k * 15, -18)]; }
+    return { oval: oval, lips: [q(-17, 53), q(0, 50), q(17, 53), q(0, 58)], browA: brow(-1), browB: brow(1),
+             cheekA: o(-37, 27), cheekB: o(37, 27), forehead: o(0, -38) };
+  }
+
   function geometry() {
     return {
       source: 'sample', W: W, H: H, mmPerPx: 1 / S,
       eyes: { L: eyeInfo(-1), R: eyeInfo(1) },
       faceL: { x: OX - 70.6 * S, y: OY - 4 * S }, faceR: { x: OX + 70.6 * S, y: OY - 4 * S },
-      templeL: { x: OX - 71.5 * S, y: OY - 9 * S }, templeR: { x: OX + 71.5 * S, y: OY - 9 * S }
+      templeL: { x: OX - 71.5 * S, y: OY - 9 * S }, templeR: { x: OX + 71.5 * S, y: OY - 9 * S },
+      mesh: mesh()
     };
   }
 

@@ -25,12 +25,16 @@
 
   var DEFAULTS = {
     rx: { R: { S: -4, C: 0, axis: 180 }, L: { S: -4, C: 0, axis: 180 } },
-    linked: true, lensKey: '160', frameId: 'boston', frameColor: 'black',
+    linked: true, lensKey: '160', frameId: 'boston', frameColor: 'black', skin: false,
     frameScale: 1, frameDy: 0, vd: 12, vdAuto: true, camDist: 1000, pdMode: 'iris', pdMm: 63, mirrored: false,
     view: { mode: 'side', zoom: '', outline: false, pos: 50 },
     opts: { edgeBand: true, depth: true, beforeFrame: false, bevel: 1 / 3 },
     calib: {}
   };
+
+  /* 새 화면(사진이 화면을 가득 채우고 단추가 그 위에 뜬다)이 기본. 주소 끝에 ?ui=classic 을 붙이면 예전 화면 */
+  var SIMPLE = false;   // 전체 화면 카메라 방식의 새 화면은 아직 쓰지 않는다
+  document.documentElement.setAttribute('data-ui', SIMPLE ? 'simple' : 'classic');
 
   var state = clone(DEFAULTS);
   var photo = null;                    // { canvas, geom, kind('sample'|'user'|'camera'), irisMmPerPx, guess, detecting, flip }
@@ -124,7 +128,8 @@
     });
     d.linked = s.linked !== false;
     if (Optics.LENSES.some(function (l) { return l.key === s.lensKey; })) d.lensKey = s.lensKey;
-    if (Frames.LIST.some(function (f) { return f.id === s.frameId; })) d.frameId = s.frameId;
+    if (Frames.has(s.frameId)) d.frameId = s.frameId;
+    d.skin = !!s.skin;
     var fr = Frames.byId(d.frameId);
     d.frameColor = fr.colors.indexOf(s.frameColor) >= 0 ? s.frameColor : fr.colors[0];
     d.frameScale = num(s.frameScale, 0.86, 1.16, 1);
@@ -253,6 +258,7 @@
     if (rxNow.textContent.length > 9) rxNow.setAttribute('data-long', '1'); else rxNow.removeAttribute('data-long');   // 길면 작은 글씨로
     paintRange($('rxQuick'));
     Array.prototype.forEach.call($('rxPresets').children, function (b) { b.setAttribute('aria-pressed', String(-state.rx.R.S === +b.getAttribute('data-s'))); });
+    hudSync();
     if (!linked) $('rxMore').open = true;        // 빠른 선택 칸이 숨겨지므로 처방전 칸을 펼쳐 둔다
     var r = rxFor('R'), l = rxFor('L'), dial = $('axisDial'), axes = [];
     if (r.C) axes.push({ deg: r.axis, dash: false });
@@ -271,6 +277,7 @@
   }
   function paintRanges() { Array.prototype.forEach.call(document.querySelectorAll('input[type="range"]:not(.slider-input)'), paintRange); }
   function syncUI() {
+    $('optSkin').checked = !!state.skin; $('skinBtn').setAttribute('aria-pressed', String(!!state.skin));
     syncRx();
     Array.prototype.forEach.call($('lensSeg').children, function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-key') === state.lensKey)); });
     buildSwatches(); drawThumbs();
@@ -294,9 +301,11 @@
   /* ── 비교 화면 ─────────────────────────────────────────────────────── */
   /* 카메라를 켠 동안의 보기 방식은 따로 둔다(끄면 사진을 보던 방식으로 돌아가고, 저장되지도 않는다).
      카메라는 거울처럼 얼굴 전체를 보는 것이 먼저라서 '얼굴'로 시작하고, 좁은 화면에서는 한 장을 크게 보여 준다. */
-  function viewMode() { return live ? live.mode : state.view.mode; }
-  function viewZoom() { return live ? live.zoom : state.view.zoom; }
-  function liveFaceAr() { return narrow() && viewMode() !== 'side' ? 1 : 0.8; }
+  function wide() { return window.matchMedia && window.matchMedia('(min-width: 1000px) and (min-aspect-ratio: 5/4)').matches; }
+  function paneAr() { var p = $('paneAfter'), w = p.clientWidth, hh = p.clientHeight; return w > 0 && hh > 0 ? w / hh : 0.5; }
+  function viewMode() { if (SIMPLE) return wide() ? 'side' : 'blink'; return live ? live.mode : state.view.mode; }
+  function viewZoom() { if (SIMPLE) return 'face'; return live ? live.zoom : state.view.zoom; }
+  function liveFaceAr() { if (SIMPLE) return Math.round(paneAr() * 200) / 200; return narrow() && viewMode() !== 'side' ? 1 : 0.8; }
   function applyView() {
     var v = $('viewer'), mode = adjust ? 'adjust' : viewMode();
     v.setAttribute('data-mode', mode);
@@ -304,6 +313,7 @@
     if (live) $('viewerCard').setAttribute('data-live', '1'); else $('viewerCard').removeAttribute('data-live');
     setHidden($('blinkBar'), mode !== 'blink' || !!live);
     setHidden($('flipBtn'), mode !== 'blink' || !live);
+    if (SIMPLE) { setHidden($('blinkBar'), true); setHidden($('flipBtn'), true); setHidden($('hudBefore'), mode !== 'blink'); setHidden($('hud'), mode === 'adjust'); }
     setHidden($('adjustBar'), mode !== 'adjust');
     setHidden($('adjustLayer'), mode !== 'adjust');
     setHidden($('outlineLegend'), !state.view.outline || mode === 'adjust');
@@ -315,12 +325,14 @@
     $('blinkBtn').textContent = $('flipBtn').textContent = v.getAttribute('data-show') === 'before' ? '쓴 후 보기' : '쓰기 전 보기';
     if (photo) paint();
     updateSticky();
+    hudSync();
   }
   /* 아래 값을 바꾸면서 바로 볼 수 있게, 비교 사진을 화면 위에 붙여 둘지 정한다.
      휴대폰·태블릿(한 칸): 사진 칸이 화면 높이의 60%보다 낮으면 붙인다(그보다 크면 고르는 칸을 가린다).
      PC(두 칸): 왼쪽 칸 전체가 창에 들어오면 칸을 통째로, 아니면 사진만 붙인다. */
   function updateSticky() {
     var card = $('viewerCard'), stage = card.parentNode;
+    if (SIMPLE) return;
     card.removeAttribute('data-sticky'); stage.removeAttribute('data-sticky');
     if (twoColumns()) {
       var room = window.innerHeight - 24, gap = parseFloat(window.getComputedStyle(stage).rowGap) || 0, total = 0, shown = 0;
@@ -349,6 +361,7 @@
     var v = $('viewer'), next = v.getAttribute('data-show') === 'before' ? 'after' : 'before';
     v.setAttribute('data-show', next);
     $('blinkBtn').textContent = $('flipBtn').textContent = next === 'before' ? '쓴 후 보기' : '쓰기 전 보기';
+    hudSync();
   }
 
   function cropRect(zoom) {
@@ -356,6 +369,18 @@
     var faceW = Math.hypot(g.faceR.x - g.faceL.x, g.faceR.y - g.faceL.y);
     if (!(faceW > g.pdPx * 1.4)) faceW = g.pdPx * 2.2;
     var ar, w, cy;
+    if (SIMPLE) {
+      /* 화면을 가득 채운다. 아래쪽은 단추들이 덮으므로 눈높이를 위쪽 36% 자리에 두고, 머리 전체가 단추 위에 들어오게 넉넉히 잡는다.
+         사진이 그만큼 크지 않으면 조금(20%까지) 당겨 잡고, 그래도 모자란 곳은 drawPane 이 가장자리 색으로 채운다 */
+      ar = paneAr();
+      var open = sheetOpen(), eyeAt = open ? 0.46 : 0.36, w0 = faceW * Math.max(1.7, (open ? 1.9 : 2.6) * ar), h0 = w0 / ar;
+      var k0 = Math.min(1, W / w0, H / h0);
+      if (k0 < 1) { k0 = Math.max(k0, 0.8); w0 *= k0; h0 *= k0; }
+      var x0 = g.mid.x - w0 / 2, y0 = g.mid.y - h0 * eyeAt;
+      if (w0 <= W) x0 = clamp(x0, 0, W - w0);
+      if (h0 <= H) y0 = clamp(y0, 0, H - h0);
+      return { x: x0, y: y0, w: w0, h: h0 };
+    }
     if (zoom === 'eyes') { ar = 2.4; w = faceW * 1.06; cy = g.mid.y + faceW * 0.025; }
     else if (live && photo.kind === 'camera') {       // 카메라: 머리 전체(머리카락 위부터 턱 아래까지)가 들어오게 넉넉히
       ar = liveFaceAr(); w = faceW * (ar >= 1 ? 2.1 : 1.8); cy = g.mid.y - faceW * 0.04;
@@ -380,7 +405,20 @@
     if (cv.width !== w || cv.height !== hh) { cv.width = w; cv.height = hh; }
     var ctx = cv.getContext('2d');
     ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(src, crop.x, crop.y, crop.w, crop.h, 0, 0, w, hh);
+    var sw = src.width, sh = src.height;
+    if (crop.x >= -0.5 && crop.y >= -0.5 && crop.x + crop.w <= sw + 0.5 && crop.y + crop.h <= sh + 0.5) {
+      ctx.drawImage(src, crop.x, crop.y, crop.w, crop.h, 0, 0, w, hh);
+      return;
+    }
+    /* 보여 줄 범위가 사진 밖으로 나간다(새 화면). 사진의 맨 가장자리 줄을 늘여서 바깥을 채운다 */
+    var k = w / crop.w, dx = -crop.x * k, dy = -crop.y * k, dw = sw * k, dh = sh * k, e = Math.max(2, Math.round(sh * 0.01));
+    ctx.fillStyle = '#0d1022'; ctx.fillRect(0, 0, w, hh);
+    if (dy > 0) ctx.drawImage(src, 0, 0, sw, e, dx, 0, dw, dy + 1);
+    if (dy + dh < hh) ctx.drawImage(src, 0, sh - e, sw, e, dx, dy + dh - 1, dw, hh - dy - dh + 1);
+    ctx.drawImage(src, 0, 0, sw, sh, dx, dy, dw, dh);
+    var xl = Math.ceil(dx), xr = Math.floor(dx + dw);
+    if (xl > 0) ctx.drawImage(cv, xl, 0, 2, hh, 0, 0, xl + 1, hh);
+    if (xr < w) ctx.drawImage(cv, xr - 2, 0, 2, hh, xr - 1, 0, w - xr + 1, hh);
   }
   function paint() {
     if (!photo || !beforeCanvas.width) return;
@@ -418,15 +456,24 @@
     var W = photo.canvas.width, H = photo.canvas.height, g = photo.geom;
     [beforeCanvas, afterCanvas].forEach(function (c) { if (c.width !== W || c.height !== H) { c.width = W; c.height = H; } });
     var bctx = beforeCanvas.getContext('2d'), actx = afterCanvas.getContext('2d');
-    bctx.drawImage(photo.canvas, 0, 0);
-    actx.drawImage(photo.canvas, 0, 0);
+    var from = sourceCanvas(), patch = livePatch();  // 피부 보정을 켰으면 보정한 그림(사진) 또는 덧그릴 얼굴 조각(카메라)
+    bctx.drawImage(from, 0, 0);
+    actx.drawImage(from, 0, 0);
+    if (patch) { Skin.draw(bctx, patch); Skin.draw(actx, patch); }
     if (photo.detecting || !sim) return;
 
     var src, win = null;
     if (photo.kind === 'camera') {
       win = lensWindow(W, H);
-      src = photo.canvas.getContext('2d', { willReadFrequently: true }).getImageData(win.x, win.y, win.w, win.h);
-    } else src = Render.sourceData(photo.canvas);
+      if (patch) {                                  // 렌즈 안쪽 그림도 보정한 화소로 만든다
+        var sc = skinLive || (skinLive = document.createElement('canvas'));
+        if (sc.width !== win.w || sc.height !== win.h) { sc.width = win.w; sc.height = win.h; }
+        var sx = sc.getContext('2d', { willReadFrequently: true });
+        sx.drawImage(from, win.x, win.y, win.w, win.h, 0, 0, win.w, win.h);
+        Skin.draw(sx, patch, win.x, win.y);
+        src = sx.getImageData(0, 0, win.w, win.h);
+      } else src = from.getContext('2d', { willReadFrequently: true }).getImageData(win.x, win.y, win.w, win.h);
+    } else src = Render.sourceData(from);
     ['L', 'R'].forEach(function (key) {
       var eye = sim.eyes[key];
       Render.warpLens(actx, src, win ? win.w : W, win ? win.h : H, {
@@ -734,6 +781,7 @@
     if ($('deep').open) renderDeep();
     renderReal();
     paintRanges();
+    if (wantTone()) { if (!tone) toneStart(); else if (tone.res) recoMaybe(); }
     queueSave();
   }
   /* 굴절률 단추 아래에 지금 도수·테에서의 가장자리 두께를 적어, 굴절률을 바꾸면 무엇이 달라지는지 바로 보이게 한다 */
@@ -766,6 +814,7 @@
     var s = $('photoStatus');
     s.textContent = text;
     if (tone) s.setAttribute('data-tone', tone); else s.removeAttribute('data-tone');
+    $('hudStatus').textContent = text;              // 새 화면에서는 사진 위에 띄운다
   }
   function setNow(text) { $('photoNow').textContent = text; }
   var BUSY_TEXT = '얼굴을 찾는 중…';
@@ -779,6 +828,7 @@
     setHidden($('busyChip'), !photo.detecting);
     setHidden($('btnAdjust'), kind !== 'user' || photo.detecting);     // 눈 위치 맞추기는 내 사진일 때만
     $('viewer').setAttribute('data-busy', photo.detecting ? '1' : '0');
+    toneReset(); hudSync();
     schedule();
   }
   function useSample() {
@@ -893,7 +943,7 @@
   var CAM_ASK_KEY = 'eyeMinifSim.camAsk', camAsked = false;
   function camSupported() { return !!(Live && Live.supported()); }
   function camButton(on) {                   // 카메라를 쓸 수 있는 곳에서는 카메라가 첫 번째 단추
-    setHidden($('btnCam'), !on);
+    setHidden($('btnCam'), !on); setHidden($('hudCam'), !on);
     $('photoRow').classList.toggle('has-cam', on);
     $('btnUpload').classList.toggle('btn-primary', !on);
   }
@@ -914,6 +964,7 @@
     setHidden($('photoRow'), on); setHidden($('camRow'), !on);
     setHidden($('liveChip'), !on);
     if (on) { setHidden($('sampleChip'), true); setHidden($('btnAdjust'), true); }
+    hudSync();
   }
   /* 다른 앱 안에서 열린 화면(카카오톡 등)인지. 이런 곳은 허용해도 카메라가 안 켜지거나 응답이 없는 일이 있다 */
   function inAppName() {
@@ -965,6 +1016,7 @@
     if (token !== loadToken) { Live.stop(); return; }          // 켜지는 사이에 다른 사진을 골랐다
     live = { prev: prev, crop: null, follow: false, key: '', seen: 0, lastDom: 0, tPrev: 0, said: null, pd: 0, vd: 0, zoom: 'face', mode: narrow() ? 'blink' : state.view.mode };
     stopBlink(); $('viewer').setAttribute('data-show', 'after');
+    toneReset();
     camUI(true); applyView();
     setNow('카메라'); setStatus('');
     if (!twoColumns() && $('viewerCard').scrollIntoView) $('viewerCard').scrollIntoView({ block: 'nearest' });
@@ -985,6 +1037,7 @@
       photo = prev; geomRev++;
       setHidden($('sampleChip'), true); setHidden($('btnAdjust'), false);
       setNow('내 사진');
+      toneReset(); hudSync();
       schedule();
     } else useSample();
   }
@@ -1074,10 +1127,12 @@
     sim = Sim.compute(S(), photo.geom);
     liveCrop(dt);
     compose(); paint();
+    if (wantTone()) { if (!tone) tone = { list: [], t: 0, res: null }; toneFeed(canvas, info); }
     if (info.t - live.lastDom > 1000) {                         // 숫자 칸은 가끔만(도수 등을 바꾸면 update()가 바로 고친다)
       live.lastDom = info.t;
       renderResults(); renderOutputs(); renderLensThickness();
       if ($('deep').open) renderDeep();
+      if (wantTone() && tone && tone.res) recoMaybe();
     }
   }
 
@@ -1300,7 +1355,7 @@
   }
   function initSave() {
     var c = window.claude;
-    function show() { setHidden($('saveRow'), false); }
+    function show() { setHidden($('saveRow'), false); setHidden($('hudShot'), false); }
     if (c && typeof c.use === 'function') {
       Promise.resolve().then(function () { return c.use('downloads'); }).then(function (dl) {
         if (!dl || typeof dl.save !== 'function') return;
@@ -1602,6 +1657,259 @@
   }
 
   /* ── 이벤트 연결 ───────────────────────────────────────────────────── */
+  /* ── 피부 보정 ─────────────────────────────────────────────────────── */
+  var SKIN_K = 0.7, skinCopy = null, skinLive = null;
+  /* 그림을 그릴 때 바탕으로 쓰는 사진. 피부 보정을 켰으면 보정한 사본(사진은 한 번 만들어 두고, 카메라는 장면마다 만든다) */
+  function sourceCanvas() {
+    if (!state.skin || !photo || photo.detecting || photo.kind === 'sample' || !photo.geom.mesh || !window.Skin) return photo.canvas;
+    var W = photo.canvas.width, H = photo.canvas.height;
+    if (photo.kind === 'camera') return photo.canvas;        // 카메라는 장면 전체를 베끼지 않고 얼굴 조각만 덧그린다(livePatch)
+    if (!skinCopy || skinCopy.from !== photo.canvas || skinCopy.geom !== photo.geom) {
+      if (skinCopy) Render.forgetSource(skinCopy.canvas);
+      var k = document.createElement('canvas');
+      k.width = W; k.height = H;
+      k.getContext('2d', { willReadFrequently: true }).drawImage(photo.canvas, 0, 0);
+      Skin.apply(k, photo.geom, SKIN_K, 900);
+      skinCopy = { from: photo.canvas, geom: photo.geom, canvas: k };
+    }
+    return skinCopy.canvas;
+  }
+  function livePatch() {
+    if (!state.skin || !photo || photo.kind !== 'camera' || photo.detecting || !photo.geom.mesh || !window.Skin) return null;
+    return Skin.patch(photo.canvas, photo.geom, SKIN_K, 240);
+  }
+  function setSkin(on) {
+    state.skin = !!on;
+    $('optSkin').checked = state.skin; $('skinBtn').setAttribute('aria-pressed', String(state.skin));
+    hudSync(); schedule();
+  }
+
+  /* ── 퍼스널컬러와 안경 추천 ────────────────────────────────────────────
+   * 얼굴 색을 재서(tone.js) 계절을 어림하고, 실제 안경테 목록(catalog.js)에서 색·크기·렌즈 두께가 맞는 것을 고른다. */
+  var tone = null, toneAsked = false, railTab = 'base', recoSig = '', recoRows = null;
+  function wantTone() { return SIMPLE ? railTab === 'reco' : toneAsked; }
+  function toneReset() { tone = null; recoSig = ''; if (wantTone()) renderReco(); }
+  function toneStart() {
+    if (!photo) return;
+    if (photo.kind === 'camera') { tone = { list: [], t: 0, res: null }; renderReco(); return; }
+    if (photo.detecting || !photo.geom.mesh) { tone = null; renderReco(); return; }
+    var res = Tone.classify(Tone.measure(photo.canvas, photo.geom));      // 보정하지 않은 원래 사진에서 잰다
+    tone = res ? { list: null, res: res } : null;
+    recoSig = ''; renderReco();
+  }
+  /* 카메라: 0.14초마다 한 번씩 여섯 번 재서 가운데값을 쓴다 */
+  function toneFeed(canvas, info) {
+    if (!tone || tone.res || !tone.list || info.predicted || info.t - tone.t < 140 || !photo.geom.mesh) return;
+    tone.t = info.t;
+    var f = Tone.measure(canvas, photo.geom);
+    if (f) tone.list.push(f);
+    if (tone.list.length >= 6) {
+      var res = Tone.classify(Tone.merge(tone.list));
+      if (res) { tone.res = res; tone.list = null; recoSig = ''; renderReco(); }
+      else tone.list = [];
+    }
+  }
+  function faceWidthMm() {
+    var g = photo.geom;
+    return Math.hypot(g.templeR.x - g.templeL.x, g.templeR.y - g.templeL.y) * g.mmPerPx;
+  }
+  function recoCompute() {
+    var g = photo.geom, faceW = faceWidthMm(), se = meanSE(), st = S();
+    var items = Catalog.LIST.map(function (p) {
+      var et = null;
+      if (Math.abs(se) >= 0.75) {
+        var s2 = {}, k;
+        for (k in st) s2[k] = st[k];
+        s2.frameId = p.id; s2.frameScale = 1;
+        try { et = Sim.compute(s2, g).summary.etMax; } catch (e) { et = null; }
+      }
+      return { id: p.id, color: p.color, total: p.total, et: et };
+    });
+    var seen = {}, out = [];
+    Tone.rank(items, { season: tone.res.key, faceW: faceW, se: se }).forEach(function (r) {
+      var c = Catalog.byId(r.id).color;
+      seen[c] = (seen[c] || 0) + 1;
+      if (seen[c] <= 4 && out.length < 10) out.push(r);
+    });
+    return out;
+  }
+  function recoMaybe() {
+    if (!tone || !tone.res || !sim || !photo || photo.detecting) return;
+    var sig = [tone.res.key, state.lensKey, JSON.stringify(state.rx), vdNow(), Math.round(faceWidthMm() / 2), state.opts.bevel].join('|');
+    if (sig === recoSig) return;
+    recoSig = sig;
+    renderReco();
+  }
+  function won(v) { return String(Math.round(v)).replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '원'; }
+  function renderReco() {
+    var line = $('toneLine'), rail = $('recoRail');
+    line.textContent = '';
+    if (!tone || !tone.res || !sim || !photo || photo.detecting) {
+      rail.textContent = ''; $('recoLabel').textContent = ''; recoRows = null;
+      line.textContent = (photo && (photo.kind === 'camera' ? !photo.detecting : !!photo.geom.mesh && !photo.detecting))
+        ? '얼굴 색을 재는 중…' : '얼굴을 찾으면 얼굴 색을 재서 골라 드려요';
+      if (!SIMPLE) $('recoNow').textContent = '';
+      return;
+    }
+    var r = tone.res, names = { skin: '피부', brow: '눈썹', iris: '눈동자' };
+    ['skin', 'brow', 'iris'].forEach(function (k) {
+      var f = r.features[k];
+      if (f) line.appendChild(h('i', { class: 'dot', style: 'background:' + f.hex, title: names[k] + ' 색' }));
+    });
+    line.appendChild(h('b', { text: r.name }));
+    line.appendChild(h('span', { text: r.line + (r.near ? ' · ' + r.near.name + '에도 가까워요' : '') }));
+    if (!SIMPLE) $('recoNow').textContent = r.name;
+    recoRows = recoCompute();
+    rail.textContent = '';
+    recoRows.forEach(function (row, i) {
+      var p = Catalog.byId(row.id), cv = h('canvas', { width: '132', height: '66' });
+      var b = h('button', { type: 'button', class: 'rail-btn', 'data-id': p.id, 'aria-pressed': String(state.frameId === p.id), 'aria-label': p.brand + ' ' + p.model, title: p.brand + ' ' + p.model }, [cv]);
+      if (i < 3) b.appendChild(h('em', { text: String(i + 1) }));
+      Render.drawThumb(cv, Frames.byId(p.id), p.color);
+      rail.appendChild(b);
+    });
+    renderRecoLabel();
+  }
+  function renderRecoLabel() {
+    var label = $('recoLabel'), p = Catalog.byId(state.frameId), row = null;
+    label.textContent = '';
+    (recoRows || []).forEach(function (r) { if (p && r.id === p.id) row = r; });
+    if (!p || !row) { if (recoRows && recoRows.length) label.appendChild(h('span', { text: '눌러서 써 보세요' })); return; }
+    var why = [];
+    if (row.color >= 0.8) why.push('색이 잘 맞아요');
+    why.push(row.fit === 'good' ? '얼굴 폭에 맞아요' : (row.fit === 'wide' ? '얼굴보다 조금 넓어요' : '얼굴보다 조금 좁아요'));
+    if (row.et > 0) why.push('렌즈 가장자리 ' + row.et.toFixed(1) + ' mm');
+    label.appendChild(h('b', { text: p.brand + ' ' + p.model }));
+    label.appendChild(h('span', { text: won(p.price) + ' · 테 폭 ' + mmText(p.total) + ' mm · ' + why.join(' · ') }));
+    label.appendChild(h('a', { href: p.url, target: '_blank', rel: 'noopener', text: '상품 보기' }));
+  }
+
+  /* ── 안경 고르기(아래에서 옆으로 넘기는 줄) ─────────────────────────── */
+  function pickFrame(id, color) {
+    state.frameId = id;
+    var f = Frames.byId(id);
+    state.frameColor = color && f.colors.indexOf(color) >= 0 ? color : (f.colors.indexOf(state.frameColor) >= 0 ? state.frameColor : f.colors[0]);
+    if (f.product) { state.frameScale = 1; $('frameSize').value = '1'; }     // 실제 상품은 표의 치수 그대로
+    buildSwatches(); drawThumbs(); railSync(); schedule();
+  }
+  function buildRail() {
+    var rail = $('hudRail');
+    Frames.LIST.forEach(function (f) {
+      var cv = h('canvas', { width: '132', height: '66' });
+      rail.appendChild(h('button', { type: 'button', class: 'rail-btn', 'data-id': f.id, 'aria-pressed': 'false', 'aria-label': f.name, title: f.name }, [cv]));
+    });
+  }
+  function centerIn(rail, btn) {
+    if (!btn || !rail.clientWidth) return;
+    var rb = rail.getBoundingClientRect(), bb = btn.getBoundingClientRect();     // offsetLeft 는 기준 상자가 화면마다 달라서 쓰지 않는다
+    var left = rail.scrollLeft + (bb.left + bb.width / 2 - rb.left) - rail.clientWidth / 2;
+    if (rail.scrollTo) rail.scrollTo({ left: left, behavior: calmMotion() ? 'auto' : 'smooth' }); else rail.scrollLeft = left;
+  }
+  function railSync() {
+    var frame = Frames.byId(state.frameId), onBtn = null;
+    Array.prototype.forEach.call($('hudRail').children, function (b) {
+      var f = Frames.byId(b.getAttribute('data-id')), on = f.id === state.frameId;
+      b.setAttribute('aria-pressed', String(on));
+      Render.drawThumb(b.querySelector('canvas'), f, on ? state.frameColor : f.colors[0]);
+      if (on) onBtn = b;
+    });
+    $('hudLabel').textContent = frame.product ? '' : frame.name;
+    var row = $('hudColors');
+    row.textContent = '';
+    if (!frame.product) frame.colors.forEach(function (key) {
+      var c = Frames.COLORS[key];
+      var b = h('button', { type: 'button', class: 'swatch', 'data-color': key, 'aria-label': c.name, title: c.name, 'aria-pressed': String(key === state.frameColor) });
+      b.style.background = swatchCss(c);
+      row.appendChild(b);
+    });
+    centerIn($('hudRail'), onBtn);
+    var recoOn = null;
+    Array.prototype.forEach.call($('recoRail').children, function (b) {
+      var on = b.getAttribute('data-id') === state.frameId;
+      b.setAttribute('aria-pressed', String(on));
+      if (on) recoOn = b;
+    });
+    centerIn($('recoRail'), recoOn);
+    renderRecoLabel();
+  }
+  function setTab(t) {
+    railTab = t;
+    $('hudTabBase').setAttribute('aria-pressed', String(t === 'base'));
+    $('hudTabReco').setAttribute('aria-pressed', String(t === 'reco'));
+    setHidden($('baseBox'), t !== 'base'); setHidden($('recoPanel'), t !== 'reco');
+    if (t === 'reco') { if (!tone) toneStart(); else renderReco(); }
+    railSync();
+  }
+
+  /* ── 새 화면의 단추 ─────────────────────────────────────────────────── */
+  function sheetOpen() { return document.documentElement.getAttribute('data-sheet') === '1'; }
+  function setSheet(on) {
+    if (on) document.documentElement.setAttribute('data-sheet', '1'); else document.documentElement.removeAttribute('data-sheet');
+    if (live) live.key = '';
+    if (photo) { if ($('deep').open && on) renderDeep(); paint(); paintRanges(); }
+  }
+  function hudSync() {
+    if (!SIMPLE) return;
+    var r = state.rx.R, before = $('viewer').getAttribute('data-show') === 'before';
+    $('hudRx').textContent = fmtNum(r.S); $('hudCyl').textContent = fmtNum(r.C); $('hudAx').textContent = String(r.axis);
+    $('hudAstig').textContent = r.C ? '난시 ' + fmtNum(r.C) : '난시';
+    $('hudAxMinus').disabled = $('hudAxPlus').disabled = !r.C;
+    $('hudCam').textContent = live ? '카메라 끄기' : '카메라 켜기';
+    setHidden($('hudPhoto'), !!live);
+    setHidden($('hudSample'), !!live || !photo || photo.kind === 'sample');
+    $('hudBefore').setAttribute('aria-pressed', String(before));
+    $('hudBefore').querySelector('span').textContent = before ? '쓴 후 보기' : '쓰기 전';
+    $('hudSkin').setAttribute('aria-pressed', String(!!state.skin));
+  }
+  /* 도수 단추: −는 더 마이너스 쪽(세게), +는 0 쪽(약하게). 양쪽 눈에 같이 적용한다 */
+  function stepRx(field, d) {
+    ['R', 'L'].forEach(function (k) {
+      var r = state.rx[k];
+      if (field === 'S') r.S = -clamp(quarter(-r.S - d), 0, 12) || 0;
+      else if (field === 'C') r.C = -clamp(quarter(-r.C - d), 0, 4) || 0;
+      else { var a = Math.round(r.axis / 5) * 5 + d; r.axis = a < 1 ? a + 180 : (a > 180 ? a - 180 : a); }
+    });
+    syncRx(); schedule();
+  }
+  function wireHud() {
+    function tap(id, fn) { $(id).addEventListener('click', fn); }
+    tap('hudCam', function () { if (live) stopCamera(); else startCamera(); });
+    tap('hudSample', useSample);
+    tap('hudBefore', function () { stopBlink(); toggleBlink(); });
+    tap('hudShot', saveImage);
+    tap('hudSkin', function () { setSkin(!state.skin); });
+    tap('hudMore', function () { setSheet(true); });
+    tap('sheetClose', function () { setSheet(false); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && sheetOpen()) setSheet(false); });
+    tap('hudMinus', function () { stepRx('S', -0.25); });
+    tap('hudPlus', function () { stepRx('S', 0.25); });
+    tap('hudCylMinus', function () { stepRx('C', -0.25); });
+    tap('hudCylPlus', function () { stepRx('C', 0.25); });
+    tap('hudAxMinus', function () { stepRx('axis', -5); });
+    tap('hudAxPlus', function () { stepRx('axis', 5); });
+    tap('hudAstig', function () {
+      var row = $('hudAstigRow'), open = row.hasAttribute('hidden');
+      setHidden(row, !open); $('hudAstig').setAttribute('aria-expanded', String(open));
+    });
+    tap('hudTabBase', function () { setTab('base'); });
+    tap('hudTabReco', function () { setTab('reco'); });
+    $('hudRail').addEventListener('click', function (e) { var b = e.target.closest('button'); if (b) pickFrame(b.getAttribute('data-id')); });
+    $('hudColors').addEventListener('click', function (e) {
+      var b = e.target.closest('button'); if (!b) return;
+      state.frameColor = b.getAttribute('data-color');
+      buildSwatches(); drawThumbs(); railSync(); schedule();
+    });
+    $('recoRail').addEventListener('click', function (e) {
+      var b = e.target.closest('button'); if (!b) return;
+      var p = Catalog.byId(b.getAttribute('data-id'));
+      if (p) pickFrame(p.id, p.color);
+    });
+    tap('btnTone', function () { toneAsked = true; setHidden($('recoPanel'), false); toneStart(); });
+    $('optSkin').addEventListener('change', function (e) { setSkin(e.target.checked); });
+    $('skinBtn').addEventListener('click', function () { setSkin(!state.skin); });
+    railSync();
+  }
+
   function on(id, type, fn) { $(id).addEventListener(type, fn); }
   function wire() {
     on('modeSeg', 'click', function (e) {
@@ -1689,15 +1997,12 @@
 
     on('frameGrid', 'click', function (e) {
       var b = e.target.closest('button'); if (!b) return;
-      state.frameId = b.getAttribute('data-id');
-      var f = Frames.byId(state.frameId);
-      if (f.colors.indexOf(state.frameColor) < 0) state.frameColor = f.colors[0];
-      buildSwatches(); drawThumbs(); schedule();
+      pickFrame(b.getAttribute('data-id'));
     });
     on('colorRow', 'click', function (e) {
       var b = e.target.closest('button'); if (!b) return;
       state.frameColor = b.getAttribute('data-color');
-      buildSwatches(); drawThumbs(); schedule();
+      buildSwatches(); drawThumbs(); railSync(); schedule();
       var again = $('colorRow').querySelector('[data-color="' + state.frameColor + '"]'); if (again) again.focus();
     });
     on('frameSize', 'input', function (e) { state.frameScale = +e.target.value; schedule(); });
@@ -1759,7 +2064,8 @@
       var roStage = new ResizeObserver(updateSticky);
       Array.prototype.forEach.call($('viewerCard').parentNode.children, function (el) { roStage.observe(el); });
     }
-    window.addEventListener('resize', function () { if (photo) { paint(); updateSticky(); } });
+    window.addEventListener('resize', function () { if (photo) { if (SIMPLE) applyView(); else paint(); updateSticky(); } });
+    wireHud();
     document.addEventListener('input', function (e) { var t = e.target; if (t && t.type === 'range' && !t.classList.contains('slider-input')) paintRange(t); });
     var stuckQueued = false;
     window.addEventListener('scroll', function () {
@@ -1773,7 +2079,15 @@
   function start(saved) {
     state = sanitize(saved && saved.rx ? saved : loadLocal());
     if (!state.view.zoom) state.view.zoom = narrow() ? 'eyes' : 'face';
+    if (SIMPLE) {                                   // 비교 사진 칸을 화면 전체로 옮기고, 결과 스티커는 아래 단추 묶음 위에 둔다
+      $('screen').appendChild($('viewerCard'));
+      $('hudBottom').insertBefore($('verdict'), $('hudBottom').firstChild);
+      setHidden($('hud'), false);
+    } else {
+      $('recoSlot').appendChild($('recoPanel'));
+    }
     buildControls();
+    buildRail();
     wire();
     syncUI();
     $('calibNote').textContent = calibText();

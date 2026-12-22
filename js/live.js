@@ -244,6 +244,7 @@
       warnings: []
     };
     FaceDetect.finalize(g);
+    g.mesh = FaceDetect.meshOf(pt);
     g.roll = Math.atan2(ex[1], ex[0]);
     g.pdPx = pdPx; g.pdMm = pdPx * mmPerPx;
     /* 안경면의 가로·세로 축과 얼굴 뒤쪽 축이 화면에서 향하는 방향(길이는 고개를 돌린 만큼 짧아진다) */

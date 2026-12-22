@@ -20,7 +20,13 @@
     gold:     { name: '골드',     kind: 'metal',    base: '#c7a04c', hi: '#f6e2ae', lo: '#775a1f' },
     silver:   { name: '실버',     kind: 'metal',    base: '#aab3b9', hi: '#f4f6f8', lo: '#586169' },
     rose:     { name: '로즈골드', kind: 'metal',    base: '#cf9884', hi: '#f8dacd', lo: '#875243' },
-    gunmetal: { name: '건메탈',   kind: 'metal',    base: '#4b5258', hi: '#a3acb3', lo: '#1c2125' }
+    gunmetal: { name: '건메탈',   kind: 'metal',    base: '#4b5258', hi: '#a3acb3', lo: '#1c2125' },
+    /* 아래는 실제 상품(catalog.js)에서 쓰는 색 */
+    mblack:   { name: '블랙 메탈', kind: 'metal',   base: '#26292d', hi: '#7b838a', lo: '#08090a' },
+    gray:     { name: '그레이',   kind: 'solid',    base: '#4a4f55', hi: '#8f979e', lo: '#1d2024' },
+    cgray:    { name: '투명 그레이', kind: 'clear', base: 'rgba(120,128,136,0.50)', hi: 'rgba(240,244,247,0.80)', lo: 'rgba(58,66,74,0.62)' },
+    cbrown:   { name: '투명 브라운', kind: 'clear', base: 'rgba(160,112,78,0.52)', hi: 'rgba(250,232,214,0.80)', lo: 'rgba(92,58,36,0.62)' },
+    cpink:    { name: '투명 핑크', kind: 'clear',   base: 'rgba(232,176,160,0.50)', hi: 'rgba(255,240,234,0.85)', lo: 'rgba(160,104,90,0.55)' }
   };
 
   var LIST = [
@@ -50,8 +56,17 @@
       shape: { nTop: 4.2, nBot: 3.2, taper: 0.06 }, colors: ['silver', 'gold', 'gunmetal', 'rose'] }
   ];
 
+  /* 목록 밖의 테(실제 상품 등). 고르는 칸에는 나오지 않고 byId 로만 찾는다 */
+  var EXTRA = {};
+  function register(frame) { EXTRA[frame.id] = frame; return frame; }
+  function has(id) {
+    if (Object.prototype.hasOwnProperty.call(EXTRA, id)) return true;
+    for (var i = 0; i < LIST.length; i++) if (LIST[i].id === id) return true;
+    return false;
+  }
   function byId(id) {
     for (var i = 0; i < LIST.length; i++) if (LIST[i].id === id) return LIST[i];
+    if (Object.prototype.hasOwnProperty.call(EXTRA, id)) return EXTRA[id];
     return LIST[0];
   }
 
@@ -124,5 +139,5 @@
     return best || [side * 20, -8];
   }
 
-  return { LIST: LIST, COLORS: COLORS, byId: byId, outline: outline, offsetPoly: offsetPoly, endPoint: endPoint };
+  return { LIST: LIST, COLORS: COLORS, byId: byId, has: has, register: register, outline: outline, offsetPoly: offsetPoly, endPoint: endPoint };
 });
