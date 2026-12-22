@@ -1,0 +1,1764 @@
+/* app.js — 화면 조작과 그리기 연결
+ *
+ * 상태(state)가 바뀌면 한 프레임에 한 번 update() 가 돌면서
+ *   계산(Sim) → 착용 전후 그림(Render) → 결과 숫자·표·그래프 순서로 다시 그린다.
+ * 사진은 이 기기 안의 캔버스에서만 다루고 어디로도 보내지 않는다.
+ */
+(function () {
+  'use strict';
+
+  var Optics = window.Optics, Frames = window.Frames, FaceDetect = window.FaceDetect, SampleFace = window.SampleFace;
+  var Render = window.Render, Sim = window.Sim, Charts = window.Charts, Live = window.Live;
+
+  var MINUS = '\u2212';
+  var STORE_KEY = 'eyeMinifSim.v2', OLD_STORE_KEY = 'eyeMinifSim.v1';   // v2(12/22): 보는 거리 기본 1 m, 렌즈와 눈 사이 거리 자동 추정
+  var VD_DEFAULT = 12;                 // 얼굴 모양을 읽을 수 없을 때 쓰는 렌즈와 눈 사이 거리(mm)
+  var MAX_SIDE = 1400;                 // 작업용 사진의 긴 변(px)
+  var C_BEFORE = '#3fc3f5', C_AFTER = '#ffcf33';   // 눈 윤곽선 색(쓰기 전 / 쓴 후)
+  var IRIS_MM = 11.7;   // 사람 홍채 가로 지름 평균(face-detect.js와 같은 값)
+  var LENS_HINT = { '156': '기본', '160': '얇게', '167': '더 얇게', '174': '아주 얇게', '180': '유리' };   // 굴절률 단추 아래의 쉬운 말
+  /* 결과 카드(저장용 그림)에 쓰는 색. 스타일시트의 --mist, --mint, --lemon, --tangerine, --blush 등과 같은 값 */
+  var STICKER = ['#E6EAF6', '#7DEBC3', '#FFE14A', '#FFB65C', '#FF8FB4'];
+  var CARD = { hero: '#2F5BFF', bg: '#EDF2FF', paper: '#FFFFFF', ink: '#171B33', ink2: '#4A5170', ink3: '#646B89', pop: '#FF5C93', lemon: '#FFE14A' };
+  var FONT_BODY = '"Gothic A1", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif';
+  var displayReady = false;            // 제목 글꼴(Bagel Fat One)을 받아 왔는지
+
+  var DEFAULTS = {
+    rx: { R: { S: -4, C: 0, axis: 180 }, L: { S: -4, C: 0, axis: 180 } },
+    linked: true, lensKey: '160', frameId: 'boston', frameColor: 'black',
+    frameScale: 1, frameDy: 0, vd: 12, vdAuto: true, camDist: 1000, pdMode: 'iris', pdMm: 63, mirrored: false,
+    view: { mode: 'side', zoom: '', outline: false, pos: 50 },
+    opts: { edgeBand: true, depth: true, beforeFrame: false, bevel: 1 / 3 },
+    calib: {}
+  };
+
+  var state = clone(DEFAULTS);
+  var photo = null;                    // { canvas, geom, kind('sample'|'user'|'camera'), irisMmPerPx, guess, detecting, flip }
+  var live = null, camStarting = false; // 카메라가 켜져 있는 동안 { prev, crop, follow, key, seen, lastDom, tPrev, said }
+  var sim = null, tableRows = null;
+  var geomRev = 0, loadToken = 0;
+  var adjust = null;                   // 눈 위치 직접 맞추기 중일 때 { a, b, r, crop }
+  var blinkTimer = null, saveTimer = null, saveNoteTimer = null, saver = null;
+  var real = null, realToken = 0, lastMeasure = null, clearArmed = null;   // 실제 안경과 비교: 안경 쓴 사진 { canvas, geom }
+  var dirty = false, chartSig = '';
+  var beforeCanvas = document.createElement('canvas'), afterCanvas = document.createElement('canvas');
+
+  /* ── 작은 도구 ─────────────────────────────────────────────────────── */
+  function $(id) { return document.getElementById(id); }
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+  function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
+  function num(v, lo, hi, def) { v = +v; return isFinite(v) ? clamp(v, lo, hi) : def; }
+  function quarter(v) { return Math.round(v * 4) / 4; }
+  /* SVG 요소에는 hidden 속성(property)이 없어서 attribute 로 다룬다 */
+  function setHidden(el, on) { if (on) el.setAttribute('hidden', ''); else el.removeAttribute('hidden'); }
+  function narrow() { return window.matchMedia && window.matchMedia('(max-width: 699px)').matches; }
+  function twoColumns() { return window.matchMedia && window.matchMedia('(min-width: 1000px)').matches; }   /* 스타일시트의 PC 배치 기준과 같다 */
+
+  function h(tag, attrs, kids) {
+    var e = document.createElement(tag), k;
+    for (k in (attrs || {})) {
+      if (k === 'text') e.textContent = attrs[k];
+      else if (k === 'class') e.className = attrs[k];
+      else e.setAttribute(k, attrs[k]);
+    }
+    (kids || []).forEach(function (c) { e.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); });
+    return e;
+  }
+  function em(text) { return h('em', { text: text }); }
+
+  function fmtD(v) { return Charts.fmtD(v); }
+  function fmtNum(v) { return (v < 0 ? MINUS : '') + Math.abs(v).toFixed(2); }
+  /* 축소율(0~1)을 "−6.9%" 꼴로. 음수(확대)면 + 로 적는다. */
+  function fmtChange(minif, digits) {
+    var d = digits == null ? 1 : digits, p = minif * 100, lim = 0.5 * Math.pow(10, -d);
+    if (Math.abs(p) < lim) return (0).toFixed(d) + '%';
+    return (p > 0 ? MINUS : '+') + Math.abs(p).toFixed(d) + '%';
+  }
+  function fmtPct(minif, digits) { return (minif * 100).toFixed(digits == null ? 1 : digits) + '%'; }
+
+  function rxFor(key) { return Sim.rxOf(state, key); }
+  /* 계산에 넘기는 상태. 카메라 화면과 거기서 찍은 사진은 거울처럼 좌우가 뒤집혀 있으므로,
+     '좌우가 뒤집힌 셀카' 설정을 반대로 읽어야 화면 왼쪽 눈에 맞는 쪽 처방이 들어간다. */
+  function S() {
+    var st = {};
+    for (var k in state) st[k] = state[k];
+    st.vd = vdNow();
+    if (photo && photo.flip) st.mirrored = !state.mirrored;
+    return st;
+  }
+  /* 지금 계산에 쓰는 렌즈와 눈 사이 거리(mm). 자동이면 얼굴 모양에서 어림한 값(face-detect.js의 vdFromBridge)을 1 mm 단위로 쓴다.
+     어림값이라 소수점까지 보여 주면 실제보다 정확해 보이기 때문이다. 얼굴 점이 없는 사진(예시 얼굴, 눈 위치를 직접 찍은 사진)은 12 mm.
+     직접 넣었으면 그 값 */
+  function vdEstimate() {
+    if (!photo || !photo.geom) return 0;
+    if (photo.kind === 'camera') return (live && live.vd) || 0;
+    if (photo.vdCarry > 0) return photo.vdCarry;
+    return photo.geom.vdEst > 0 ? Math.round(photo.geom.vdEst) : 0;
+  }
+  function vdNow() {
+    if (!state.vdAuto) return state.vd;
+    var est = vdEstimate();
+    return est > 0 ? est : VD_DEFAULT;
+  }
+  function mmText(v) { return v.toFixed(1).replace('.0', ''); }
+  /* 보는 거리(mm) → '50 cm', '1 m', '2.5 m' */
+  function distText(mm) {
+    var cm = Math.round(mm / 10);
+    return cm < 100 ? cm + ' cm' : String(Math.round(cm / 10) / 10) + ' m';
+  }
+  function meanSE() { var r = rxFor('R'), l = rxFor('L'); return (r.S + r.C / 2 + l.S + l.C / 2) / 2; }
+  function sameRx() { var r = rxFor('R'), l = rxFor('L'); return r.S === l.S && r.C === l.C && (r.C === 0 || r.axis === l.axis); }
+  function rxText(r) { return fmtNum(r.S) + (r.C ? ' ' + fmtNum(r.C) + ' ×' + r.axis : ''); }
+
+  /* ── 저장·복원 ─────────────────────────────────────────────────────── */
+  function sanitize(s) {
+    var d = clone(DEFAULTS);
+    if (!s || typeof s !== 'object') return d;
+    ['R', 'L'].forEach(function (k) {
+      var r = s.rx && s.rx[k];
+      if (!r) return;
+      d.rx[k].S = -quarter(num(-r.S, 0, 12, 4));
+      d.rx[k].C = -quarter(num(-r.C, 0, 4, 0));
+      d.rx[k].axis = clamp(Math.round(num(r.axis, 5, 180, 180) / 5) * 5, 5, 180);
+    });
+    d.linked = s.linked !== false;
+    if (Optics.LENSES.some(function (l) { return l.key === s.lensKey; })) d.lensKey = s.lensKey;
+    if (Frames.LIST.some(function (f) { return f.id === s.frameId; })) d.frameId = s.frameId;
+    var fr = Frames.byId(d.frameId);
+    d.frameColor = fr.colors.indexOf(s.frameColor) >= 0 ? s.frameColor : fr.colors[0];
+    d.frameScale = num(s.frameScale, 0.86, 1.16, 1);
+    d.frameDy = num(s.frameDy, -6, 6, 0);
+    d.vd = num(s.vd, 6, 18, 12);
+    d.vdAuto = s.vdAuto !== false;
+    d.camDist = num(s.camDist, 500, 5000, 1000);
+    d.pdMode = s.pdMode === 'pd' ? 'pd' : 'iris';
+    d.pdMm = num(s.pdMm, 48, 78, 63);
+    d.mirrored = !!s.mirrored;
+    var v = s.view || {};
+    d.view.mode = ['side', 'slider', 'blink'].indexOf(v.mode) >= 0 ? v.mode : 'side';
+    d.view.zoom = ['face', 'eyes'].indexOf(v.zoom) >= 0 ? v.zoom : '';
+    d.view.outline = !!v.outline;
+    d.view.pos = num(v.pos, 0, 100, 50);
+    var o = s.opts || {};
+    ['edgeBand', 'depth', 'beforeFrame'].forEach(function (k) { if (typeof o[k] === 'boolean') d.opts[k] = o[k]; });
+    if (isFinite(+o.bevel) && o.bevel !== null && o.bevel !== '') d.opts.bevel = BEVELS[bevelIndex(+o.bevel)];
+    if (s.calib && typeof s.calib === 'object') {
+      Optics.LENSES.forEach(function (l) { var x = +s.calib[l.key]; if (isFinite(x) && x !== 0) d.calib[l.key] = clamp(x, -9, 20); });
+    }
+    return d;
+  }
+  /* 산각 위치 선택지: 가장자리 두께의 앞에서 0, 1/3, 1/2 */
+  var BEVELS = [0, 1 / 3, 0.5];
+  function bevelIndex(v) { var best = 0; BEVELS.forEach(function (b, i) { if (Math.abs(b - v) < Math.abs(BEVELS[best] - v)) best = i; }); return best; }
+  function exportState() { return clone(state); }
+  /* 예전 판(v1)에서 저장한 설정을 읽을 때: 기본값이 바뀐 두 가지만 새 기본으로 돌린다(직접 바꿔 둔 값은 살린다) */
+  function upgradeOld(s) {
+    if (!s || typeof s !== 'object') return null;
+    if (+s.camDist === 600) delete s.camDist;                    // 예전 기본 60 cm → 새 기본 1 m
+    s.vdAuto = !(isFinite(+s.vd) && +s.vd !== VD_DEFAULT);       // 12 mm 그대로였으면 자동 추정으로
+    return s;
+  }
+  function loadLocal() {
+    try {
+      var t = window.localStorage.getItem(STORE_KEY);
+      if (t) return JSON.parse(t);
+      t = window.localStorage.getItem(OLD_STORE_KEY);
+      return t ? upgradeOld(JSON.parse(t)) : null;
+    } catch (e) { return null; }
+  }
+  function queueSave() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(function () { try { window.localStorage.setItem(STORE_KEY, JSON.stringify(exportState())); } catch (e) { /* 저장을 못 해도 동작에는 지장 없음 */ } }, 400);
+  }
+
+  /* ── 조작 패널 만들기 ──────────────────────────────────────────────── */
+  function fillSelect(sel, values, label) {
+    values.forEach(function (v) { sel.appendChild(h('option', { value: v.value, text: label(v.n) })); });
+  }
+  function buildControls() {
+    var sph = [], cyl = [], axes = [], i;
+    for (i = 0; i <= 48; i++) sph.push({ n: -i * 0.25, value: (-i * 0.25).toFixed(2) });
+    for (i = 0; i <= 16; i++) cyl.push({ n: -i * 0.25, value: (-i * 0.25).toFixed(2) });
+    for (i = 5; i <= 180; i += 5) axes.push({ n: i, value: String(i) });
+    ['R', 'L'].forEach(function (k) {
+      fillSelect($('rx' + k + 'S'), sph, fmtNum);
+      fillSelect($('rx' + k + 'C'), cyl, fmtNum);
+      fillSelect($('rx' + k + 'A'), axes, function (n) { return n + '°'; });
+    });
+    fillSelect($('cylQuick'), cyl, function (n) { return n ? fmtNum(n) : '없음'; });
+    fillSelect($('axisQuick'), axes, function (n) { return n + '°'; });
+
+    var seg = $('lensSeg');
+    Optics.LENSES.forEach(function (l) {
+      seg.appendChild(h('button', { type: 'button', 'data-key': l.key, 'aria-pressed': 'false' }, [
+        h('b', { text: l.n.toFixed(2) }), h('span', { text: LENS_HINT[l.key] || l.grade })
+      ]));
+    });
+
+    var grid = $('frameGrid');
+    Frames.LIST.forEach(function (f) {
+      var cv = h('canvas', { width: '168', height: '84', 'aria-hidden': 'true' });
+      grid.appendChild(h('button', { type: 'button', class: 'frame-btn', 'data-id': f.id, 'aria-pressed': 'false', title: f.note }, [cv, h('span', { text: f.name })]));
+    });
+  }
+
+  function swatchCss(c) {
+    if (c.kind === 'tortoise') return 'radial-gradient(circle at 28% 30%, #c98a3c 0 17%, transparent 18%), radial-gradient(circle at 72% 58%, #241208 0 22%, transparent 23%), radial-gradient(circle at 38% 82%, #c98a3c 0 12%, transparent 13%), #5b3417';
+    if (c.kind === 'metal') return 'linear-gradient(135deg, ' + c.hi + ', ' + c.base + ' 46%, ' + c.lo + ')';
+    if (c.kind === 'clear') return 'linear-gradient(135deg, #ffffff, #d5dfe4)';
+    return c.base;
+  }
+  function buildSwatches() {
+    var row = $('colorRow'), frame = Frames.byId(state.frameId);
+    row.textContent = '';
+    frame.colors.forEach(function (key) {
+      var c = Frames.COLORS[key];
+      var b = h('button', { type: 'button', class: 'swatch', 'data-color': key, 'aria-label': c.name, title: c.name, 'aria-pressed': String(key === state.frameColor) });
+      b.style.background = swatchCss(c);
+      row.appendChild(b);
+    });
+  }
+  function drawThumbs() {
+    Array.prototype.forEach.call($('frameGrid').children, function (btn) {
+      var f = Frames.byId(btn.getAttribute('data-id')), on = f.id === state.frameId;
+      btn.setAttribute('aria-pressed', String(on));
+      Render.drawThumb(btn.querySelector('canvas'), f, on ? state.frameColor : f.colors[0]);
+    });
+  }
+
+  /* 상태 → 화면(입력 칸) */
+  function syncRx() {
+    var linked = state.linked;
+    ['R', 'L'].forEach(function (k) {
+      var r = linked ? state.rx.R : state.rx[k], lock = linked && k === 'L';
+      $('rx' + k + 'S').value = r.S.toFixed(2);
+      $('rx' + k + 'C').value = r.C.toFixed(2);
+      $('rx' + k + 'A').value = String(r.axis);
+      $('rx' + k + 'S').disabled = lock; $('rx' + k + 'C').disabled = lock;
+      $('rx' + k + 'A').disabled = lock || !r.C;
+    });
+    $('rxLinked').checked = linked;
+    setHidden($('quickBox'), !linked);
+    setHidden($('cylPicks'), !linked);
+    $('rxQuick').value = String(-state.rx.R.S);
+    $('cylQuick').value = state.rx.R.C.toFixed(2);
+    $('axisQuick').value = String(state.rx.R.axis);
+    $('axisQuick').disabled = !state.rx.R.C;
+    var rxNow = $('rxQuickOut'), rr = rxFor('R'), rl = rxFor('L');
+    rxNow.textContent = '';
+    if (sameRx()) rxNow.textContent = rr.C ? rxText(rr) : fmtD(rr.S);
+    else {                                       // 양쪽이 다르면 눈마다 한 덩어리로(줄이 바뀌어도 가운뎃점에서만 바뀐다)
+      rxNow.appendChild(h('span', { text: 'R ' + rxText(rr) + ' ·' }));
+      rxNow.appendChild(document.createTextNode(' '));
+      rxNow.appendChild(h('span', { text: 'L ' + rxText(rl) }));
+    }
+    if (rxNow.textContent.length > 9) rxNow.setAttribute('data-long', '1'); else rxNow.removeAttribute('data-long');   // 길면 작은 글씨로
+    paintRange($('rxQuick'));
+    Array.prototype.forEach.call($('rxPresets').children, function (b) { b.setAttribute('aria-pressed', String(-state.rx.R.S === +b.getAttribute('data-s'))); });
+    if (!linked) $('rxMore').open = true;        // 빠른 선택 칸이 숨겨지므로 처방전 칸을 펼쳐 둔다
+    var r = rxFor('R'), l = rxFor('L'), dial = $('axisDial'), axes = [];
+    if (r.C) axes.push({ deg: r.axis, dash: false });
+    if (l.C && (!r.C || l.axis !== r.axis)) axes.push({ deg: l.axis, dash: !!r.C });
+    setHidden(dial, !axes.length);
+    setHidden($('cylRow'), !linked && !axes.length);          // 양쪽을 따로 넣고 난시도 없으면 빈 줄이 된다
+    if (axes.length) {
+      Charts.axisDial(dial, axes);
+      dial.setAttribute('aria-label', '난시 축 방향: ' + axes.map(function (a) { return a.deg + '도'; }).join(', '));
+    }
+  }
+  /* 밀어서 고르는 막대의 채워진 길이(스타일시트의 --p) */
+  function paintRange(el) {
+    var lo = +el.min || 0, hi = +el.max || 100, v = +el.value;
+    el.style.setProperty('--p', hi > lo ? clamp((v - lo) / (hi - lo), 0, 1).toFixed(4) : '0');
+  }
+  function paintRanges() { Array.prototype.forEach.call(document.querySelectorAll('input[type="range"]:not(.slider-input)'), paintRange); }
+  function syncUI() {
+    syncRx();
+    Array.prototype.forEach.call($('lensSeg').children, function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-key') === state.lensKey)); });
+    buildSwatches(); drawThumbs();
+    $('frameSize').value = String(state.frameScale);
+    $('vd').value = String(vdNow());
+    $('vdAuto').checked = state.vdAuto;
+    $('frameDy').value = String(state.frameDy);
+    $('camDist').value = String(Math.round(state.camDist / 10));
+    $('pdModeIris').checked = state.pdMode !== 'pd'; $('pdModePd').checked = state.pdMode === 'pd';
+    $('pdMm').value = String(state.pdMm);
+    $('optDepth').checked = state.opts.depth; $('optEdge').checked = state.opts.edgeBand;
+    $('optBeforeFrame').checked = state.opts.beforeFrame;
+    var bi = bevelIndex(state.opts.bevel);
+    Array.prototype.forEach.call(document.querySelectorAll('input[name="bevel"]'), function (r) { r.checked = +r.value === bi; });
+    $('optMirror').checked = state.mirrored;
+    $('optOutline').checked = state.view.outline;
+    paintRanges();
+    applyView();
+  }
+
+  /* ── 비교 화면 ─────────────────────────────────────────────────────── */
+  function applyView() {
+    var v = $('viewer'), mode = adjust ? 'adjust' : state.view.mode;
+    v.setAttribute('data-mode', mode);
+    v.setAttribute('data-zoom', state.view.zoom);
+    setHidden($('blinkBar'), mode !== 'blink');
+    setHidden($('adjustBar'), mode !== 'adjust');
+    setHidden($('adjustLayer'), mode !== 'adjust');
+    setHidden($('outlineLegend'), !state.view.outline || mode === 'adjust');
+    if (mode !== 'blink') { stopBlink(); v.setAttribute('data-show', 'after'); }
+    Array.prototype.forEach.call($('modeSeg').children, function (b) { b.setAttribute('aria-pressed', String(!adjust && b.getAttribute('data-mode') === state.view.mode)); });
+    Array.prototype.forEach.call($('zoomSeg').children, function (b) { b.setAttribute('aria-pressed', String(!adjust && b.getAttribute('data-zoom') === state.view.zoom)); });
+    v.style.setProperty('--pos', state.view.pos + '%');
+    $('sliderPos').value = String(state.view.pos);
+    $('blinkBtn').textContent = v.getAttribute('data-show') === 'before' ? '쓴 후 보기' : '쓰기 전 보기';
+    if (photo) paint();
+    updateSticky();
+  }
+  /* 아래 값을 바꾸면서 바로 볼 수 있게, 비교 사진을 화면 위에 붙여 둘지 정한다.
+     휴대폰·태블릿(한 칸): 사진 칸이 화면 높이의 60%보다 낮으면 붙인다(그보다 크면 고르는 칸을 가린다).
+     PC(두 칸): 왼쪽 칸 전체가 창에 들어오면 칸을 통째로, 아니면 사진만 붙인다. */
+  function updateSticky() {
+    var card = $('viewerCard'), stage = card.parentNode;
+    card.removeAttribute('data-sticky'); stage.removeAttribute('data-sticky');
+    if (twoColumns()) {
+      var room = window.innerHeight - 24, gap = parseFloat(window.getComputedStyle(stage).rowGap) || 0, total = 0, shown = 0;
+      Array.prototype.forEach.call(stage.children, function (el) { if (el.offsetHeight) { total += el.offsetHeight; shown++; } });
+      total += gap * Math.max(0, shown - 1);
+      if (total <= room) stage.setAttribute('data-sticky', '1');
+      else if (!adjust && card.offsetHeight <= room) card.setAttribute('data-sticky', '1');
+    } else if (!adjust && card.offsetHeight < window.innerHeight * 0.6) {
+      card.setAttribute('data-sticky', '1');
+    }
+    updateStuck();
+  }
+  /* 사진만 붙어 있는 동안에는 둘레를 바탕색으로 가린다(스타일시트의 data-stuck) */
+  function updateStuck() {
+    var card = $('viewerCard'), on = false;
+    if (card.hasAttribute('data-sticky') && (window.pageYOffset || 0) > 0) {
+      var top = parseFloat(window.getComputedStyle(card).top);
+      on = card.getBoundingClientRect().top <= (isFinite(top) ? top : 6) + 0.5;
+    }
+    if (on) card.setAttribute('data-stuck', '1'); else card.removeAttribute('data-stuck');
+  }
+  function stopBlink() { if (blinkTimer) { clearInterval(blinkTimer); blinkTimer = null; } $('blinkAuto').checked = false; }
+  function startBlink() { if (blinkTimer) clearInterval(blinkTimer); blinkTimer = setInterval(toggleBlink, 900); $('blinkAuto').checked = true; }
+  function calmMotion() { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
+  function toggleBlink() {
+    var v = $('viewer'), next = v.getAttribute('data-show') === 'before' ? 'after' : 'before';
+    v.setAttribute('data-show', next);
+    $('blinkBtn').textContent = next === 'before' ? '쓴 후 보기' : '쓰기 전 보기';
+  }
+
+  function cropRect(zoom) {
+    var g = photo.geom, W = photo.canvas.width, H = photo.canvas.height;
+    var faceW = Math.hypot(g.faceR.x - g.faceL.x, g.faceR.y - g.faceL.y);
+    if (!(faceW > g.pdPx * 1.4)) faceW = g.pdPx * 2.2;
+    var ar, w, cy;
+    if (zoom === 'eyes') { ar = 2.4; w = faceW * 1.06; cy = g.mid.y + faceW * 0.025; }
+    else { ar = 0.8; w = faceW * 1.5; cy = g.mid.y + faceW * 0.14; }
+    var hh = w / ar;
+    if (w > W) { w = W; hh = w / ar; }
+    if (hh > H) { hh = H; w = hh * ar; }
+    return { x: clamp(g.mid.x - w / 2, 0, W - w), y: clamp(cy - hh / 2, 0, H - hh), w: w, h: hh };
+  }
+  function currentCrop() {
+    if (adjust) return adjust.crop;
+    if (live && live.crop && photo.kind === 'camera') return live.crop;
+    if (photo.detecting) return { x: 0, y: 0, w: photo.canvas.width, h: photo.canvas.height };
+    return cropRect(state.view.zoom);
+  }
+  function drawPane(cv, src, crop) {
+    var cssW = cv.parentNode.clientWidth || 320;
+    var dpr = clamp(window.devicePixelRatio || 1, 1, 2);
+    var w = Math.max(160, Math.round(Math.min(cssW * dpr, crop.w * 1.5)));
+    var hh = Math.max(2, Math.round(w * crop.h / crop.w));
+    if (cv.width !== w || cv.height !== hh) { cv.width = w; cv.height = hh; }
+    var ctx = cv.getContext('2d');
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(src, crop.x, crop.y, crop.w, crop.h, 0, 0, w, hh);
+  }
+  function paint() {
+    if (!photo || !beforeCanvas.width) return;
+    var crop = currentCrop();
+    $('viewer').style.setProperty('--ar', (crop.w / crop.h).toFixed(4));
+    drawPane($('cvBefore'), beforeCanvas, crop);
+    drawPane($('cvAfter'), afterCanvas, crop);
+  }
+
+  /* ── 착용 전후 그림 만들기 ─────────────────────────────────────────── */
+  function depthGridFor(key) {
+    var g = photo.geom, e = g.eyes[key], s = 1 / g.mmPerPx;
+    if (photo.kind === 'camera') {                  // 장면마다 새로 만들어야 하니 조금 성기게, 보관하지 않고
+      var coarse = Math.max(6, Math.round(2.4 * s));
+      return Render.depthGrid(e.depth, e.pupil.x - 44 * s, e.pupil.y - 36 * s, e.pupil.x + 44 * s, e.pupil.y + 36 * s, coarse, null);
+    }
+    var cell = Math.max(4, Math.round(1.6 * s));
+    return Render.depthGrid(e.depth, e.pupil.x - 50 * s, e.pupil.y - 42 * s, e.pupil.x + 50 * s, e.pupil.y + 42 * s, cell, geomRev + ':' + key);
+  }
+  /* 두 렌즈를 넉넉히 감싸는 범위(카메라에서는 장면마다 이만큼만 화소를 읽는다) */
+  function lensWindow(W, H) {
+    var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    ['L', 'R'].forEach(function (key) {
+      sim.eyes[key].outlinePx.forEach(function (p) {
+        if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0];
+        if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1];
+      });
+    });
+    var mx = (x1 - x0) * 0.3 + 4, my = (y1 - y0) * 0.6 + 4;
+    x0 = clamp(Math.floor(x0 - mx), 0, W - 2); y0 = clamp(Math.floor(y0 - my), 0, H - 2);
+    x1 = clamp(Math.ceil(x1 + mx), x0 + 2, W); y1 = clamp(Math.ceil(y1 + my), y0 + 2, H);
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  }
+  function compose() {
+    var W = photo.canvas.width, H = photo.canvas.height, g = photo.geom;
+    [beforeCanvas, afterCanvas].forEach(function (c) { if (c.width !== W || c.height !== H) { c.width = W; c.height = H; } });
+    var bctx = beforeCanvas.getContext('2d'), actx = afterCanvas.getContext('2d');
+    bctx.drawImage(photo.canvas, 0, 0);
+    actx.drawImage(photo.canvas, 0, 0);
+    if (photo.detecting || !sim) return;
+
+    var src, win = null;
+    if (photo.kind === 'camera') {
+      win = lensWindow(W, H);
+      src = photo.canvas.getContext('2d', { willReadFrequently: true }).getImageData(win.x, win.y, win.w, win.h);
+    } else src = Render.sourceData(photo.canvas);
+    ['L', 'R'].forEach(function (key) {
+      var eye = sim.eyes[key];
+      Render.warpLens(actx, src, win ? win.w : W, win ? win.h : H, {
+        poly: eye.outlinePx, c: eye.center, inv: eye.mat.inv,
+        depth: state.opts.depth ? { grid: depthGridFor(key), cfg: eye.depthCfg } : null,
+        ox: win ? win.x : 0, oy: win ? win.y : 0
+      });
+    });
+    var temples = { L: g.templeL, R: g.templeR };
+    Render.drawGlasses(actx, sim.layout, state.frameColor, {
+      temples: temples, shadow: true, edgeBand: state.opts.edgeBand,
+      fx: { L: { et: sim.eyes.L.et }, R: { et: sim.eyes.R.et } }
+    });
+    if (state.opts.beforeFrame) {
+      Render.drawGlasses(bctx, sim.layout, state.frameColor, { temples: temples, shadow: true, edgeBand: false });
+    }
+    if (state.view.outline) {
+      var lw = Math.max(1.5, 0.35 / g.mmPerPx), dash = [lw * 3, lw * 2.4];
+      ['L', 'R'].forEach(function (key) {
+        var before = g.eyes[key].contour, after = sim.eyes[key].contourAfter;
+        Render.drawContour(bctx, before, C_BEFORE, lw, dash);
+        Render.drawContour(actx, before, C_BEFORE, lw, dash);
+        Render.drawContour(actx, after, C_AFTER, lw);
+      });
+    }
+  }
+
+  /* ── 결과 숫자 ─────────────────────────────────────────────────────── */
+  function tagText() {
+    var lens = Optics.lensByKey(state.lensKey), r = rxFor('R'), l = rxFor('L');
+    var rx = sameRx() ? rxText(r) : 'R ' + rxText(r) + ' / L ' + rxText(l);
+    return '도수 ' + rx + ' · 렌즈 ' + lens.label;
+  }
+  /* 난시: 축이 가로·세로에 가까우면 가로/세로로, 비스듬하면 축 방향과 그 직각 방향으로 말한다 */
+  function astigNote(s) {
+    var e = sim.byRx.R, ax = ((e.rx.axis % 180) + 180) % 180, off = Math.min(ax, 180 - ax, Math.abs(ax - 90));
+    if (off <= 15) return '난시: 가로 ' + fmtChange(s.minifH) + ' · 세로 ' + fmtChange(s.minifV);
+    return '난시: 축(' + e.rx.axis + '°) 방향 ' + fmtChange(1 - e.mag.Ma) + ' · 직각 방향 ' + fmtChange(1 - e.mag.Mp);
+  }
+  function renderResults() {
+    var s = sim.summary;
+    $('heroValue').textContent = fmtChange(s.minif);
+    var note = '', plano = Math.abs(meanSE()) < 0.125 && !s.astig;
+    if (!s.same) note = '오른쪽 ' + fmtChange(1 - sim.byRx.R.mag.Mmean) + ' · 왼쪽 ' + fmtChange(1 - sim.byRx.L.mag.Mmean);
+    else if (s.astig) note = astigNote(s);
+    $('heroNote').textContent = note;
+    var v = Sim.verdict(s.minif), box = $('verdict');
+    $('heroPill').setAttribute('data-level', String(v.level));
+    $('heroPillText').textContent = v.text;
+    $('heroPillMm').textContent = '눈동자 ' + IRIS_MM.toFixed(1) + ' → ' + (IRIS_MM * (1 - s.minif)).toFixed(1) + '\u00a0mm';
+    $('sizeAfter').style.width = clamp((1 - s.minif) * 100, 0, 100).toFixed(2) + '%';   // 막대 끝의 분홍만큼 작아짐
+    if (box.getAttribute('data-level') !== String(v.level)) {
+      box.setAttribute('data-level', String(v.level));
+      var st = $('heroValue');
+      st.classList.remove('pop'); void st.offsetWidth; st.classList.add('pop');
+    }
+    $('tileIris').textContent = '';
+    $('tileIris').appendChild(document.createTextNode((100 - s.minif * 100).toFixed(1) + '% '));
+    $('tileIris').appendChild(h('small', { text: '원래 크기 대비' }));
+    $('tileIrisSub').textContent = plano
+      ? '도수가 없으면 눈 크기는 거의 그대로예요. 렌즈가 앞으로 볼록한 모양이라 계산상 아주 조금 커 보일 뿐이에요.'
+      : '눈동자 지름 기준 ' + fmtChange(s.minif) + ', 넓이로는 ' + fmtChange(s.minifArea) + '.';
+
+    var f = s.fissure;
+    if (f && f.w0 > 0) {
+      $('tileFissure').textContent = f.w0.toFixed(1) + ' → ' + f.w1.toFixed(1) + ' mm';
+      var fm = 1 - f.w1 / f.w0;
+      $('tileFissureSub').textContent = state.opts.depth
+        ? '눈 앞머리에서 눈꼬리까지 ' + fmtChange(fm) + '. 눈꼬리는 눈동자보다 깊어서 더 줄어요.'
+        : '눈 앞머리에서 눈꼬리까지 ' + fmtChange(fm) + '. 얼굴 굴곡 반영을 꺼서 눈동자와 같은 비율이에요.';
+    } else { $('tileFissure').textContent = '-'; $('tileFissureSub').textContent = ''; }
+
+    $('tileEdge').textContent = '';
+    $('tileEdge').appendChild(document.createTextNode(s.etMax.toFixed(1) + ' mm '));
+    $('tileEdge').appendChild(h('small', { text: '가장 두꺼운 곳' }));
+    $('tileEdgeSub').textContent = '가장 얇은 곳 ' + s.etMin.toFixed(1) + ' mm, 중심 ' + s.ct.toFixed(1) + ' mm';
+    $('tileMass').textContent = '';
+    $('tileMass').appendChild(document.createTextNode(s.mass.toFixed(1) + ' g '));
+    $('tileMass').appendChild(h('small', { text: '두 알' }));
+    $('tileMassSub').textContent = sim.lens.material + ' ' + sim.lens.label.replace('유리 ', '') + ', 비중 ' + sim.lens.density.toFixed(2) + '. 테 무게는 빼고 계산했어요.';
+  }
+
+  /* 입력 칸 옆의 값 표시 */
+  function renderOutputs() {
+    var g = photo.geom, lay = sim.layout, frame = sim.frame, lens = sim.lens, s = sim.summary;
+    $('frameSizeOut').textContent = lay.A.toFixed(0) + ' mm';
+    var faceMm = Math.hypot(g.faceR.x - g.faceL.x, g.faceR.y - g.faceL.y) * g.mmPerPx;
+    $('frameNote').textContent = '규격 ' + lay.A.toFixed(0) + '□' + frame.DBL + ' · 테 전체 폭 약 ' + Math.round(2 * lay.A + frame.DBL + 6) + ' mm · 얼굴 폭 약 ' + Math.round(faceMm) + ' mm';
+    var vdv = vdNow(), vdEst = vdEstimate();
+    $('vdOut').textContent = mmText(vdv) + ' mm' + (state.vdAuto ? (vdEst > 0 ? ' · 자동' : ' · 기본') : ' · 직접');
+    if (state.vdAuto && +$('vd').value !== vdv) { $('vd').value = String(vdv); paintRange($('vd')); }
+    $('vdNote').textContent = !state.vdAuto ? '직접 넣은 값이에요. 멀수록 눈이 더 작아 보여요. 보통 10~14 mm.'
+      : (vdEst > 0 ? '얼굴의 코 높이와 눈 깊이로 어림한 값이에요. 실제로 잰 값이 있으면 막대로 고쳐요.'
+        : '얼굴 모양을 읽지 못해서 보통 값 12 mm로 뒀어요.');
+    $('frameDyOut').textContent = state.frameDy === 0 ? '기본' : (Math.abs(state.frameDy) + ' mm ' + (state.frameDy > 0 ? '아래로' : '위로'));
+    $('camDistOut').textContent = distText(state.camDist);
+    $('pdAuto').textContent = '사진에서 잰 PD ' + (g.pdPx * photo.irisMmPerPx).toFixed(1) + ' mm';
+
+    $('lensNow').textContent = '두께 ' + s.etMax.toFixed(1) + ' mm · 무게 ' + s.mass.toFixed(1) + ' g';
+    $('frameNow').textContent = frame.name;
+
+    var txt = '지금 고른 렌즈는 ' + (lens.material === '유리' ? '고굴절 ' + lens.design + ' 유리' : lens.grade + ' ' + lens.design + ' ' + lens.material) + ' 렌즈예요.';
+    if (Math.abs(s.shift) >= 0.05) txt += ' 렌즈 모양 때문에 뒷면이 기준(1.60)보다 눈에서 ' + Math.abs(s.shift).toFixed(1) + ' mm ' + (s.shift > 0 ? '멀어요.' : '가까워요.');
+    if (lens.est) txt += ' 곡률과 중심 두께는 추정값이에요.';
+    if (s.extraShift) txt += ' 실측 보정 ' + (s.extraShift > 0 ? '+' : MINUS) + Math.abs(s.extraShift).toFixed(1) + ' mm 적용 중.';
+    $('lensSummary').textContent = txt;
+  }
+
+  /* ── 굴절률 비교표 ─────────────────────────────────────────────────── */
+  function sectionPoints(row, lz) {
+    var lg = row.eye.lensGeom, form = row.eye.mag.form, oc = lz.oc, out = lz.outlineMm, n = out.length, xs = [], i;
+    for (i = 0; i < n; i++) {
+      var p = out[i], q = out[(i + 1) % n];
+      if ((p[1] > oc.y) !== (q[1] > oc.y)) xs.push(p[0] + (q[0] - p[0]) * (oc.y - p[1]) / (q[1] - p[1]));
+    }
+    if (xs.length < 2) return null;
+    var xa = Math.min.apply(null, xs), xb = Math.max.apply(null, xs), pts = [], N = 44;
+    for (i = 0; i <= N; i++) {
+      var x = xa + (xb - xa) * i / N, zf = Optics.sagSphere(form.R1, Math.abs(x - oc.x));
+      pts.push({ x: lz.side * x, zf: zf, zb: zf + lg.thicknessAt(x, oc.y) });   // 귀 쪽이 +
+    }
+    if (lz.side < 0) pts.reverse();
+    return pts;
+  }
+  function renderLensTable() {
+    var rows = tableRows = Sim.lensTable(S(), photo.geom, sim.layout), lz = sim.layout.lenses.L;
+    var body = $('lensRows'), active = document.activeElement, refocus = active && active.classList && active.classList.contains('pickrow') ? active.getAttribute('data-key') : null;
+    var sections = rows.map(function (r) { return sectionPoints(r, lz); });
+    var span = { min: Infinity, max: -Infinity }, zMax = 1, etTop = 0.1;
+    sections.forEach(function (pts) {
+      (pts || []).forEach(function (p) { if (p.x < span.min) span.min = p.x; if (p.x > span.max) span.max = p.x; if (p.zb > zMax) zMax = p.zb; });
+    });
+    rows.forEach(function (r) { if (r.etMax > etTop) etTop = r.etMax; });
+    var sc = span.max > span.min ? 168 / (span.max - span.min) : 3;
+    var tableSE = meanSE(), anyEst = false, anyOut = false;
+    body.textContent = '';
+    rows.forEach(function (r, i) {
+      var on = r.key === state.lensKey;
+      var btn = h('button', { type: 'button', class: 'pickrow', 'data-key': r.key, 'aria-pressed': String(on) }, [
+        h('b', { text: r.lens.label }), h('span', { text: r.lens.grade + ' · ' + r.lens.design })
+      ]);
+      var name = h('th', { scope: 'row', class: 'name' }, [btn]);
+      if (r.lens.est) { btn.querySelector('b').appendChild(h('i', { class: 'est', text: '추정' })); anyEst = true; }
+      else if (!Optics.inSpecRange(r.lens, tableSE)) { btn.querySelector('b').appendChild(h('i', { class: 'est', text: '범위 밖' })); anyOut = true; }
+      var sect = h('td');
+      if (sections[i]) sect.appendChild(Charts.sectionSvg(sections[i], span, zMax, sc));
+      var bar = h('i', { class: 'bar', 'aria-hidden': 'true' });
+      bar.style.width = Math.round(r.etMax / etTop * 64) + 'px';
+      var tr = h('tr', { 'data-key': r.key, 'data-selected': String(on) }, [
+        name, sect,
+        h('td', { class: 'num', 'data-label': '가장자리 두께' }, [bar, r.etMax.toFixed(1) + ' mm']),
+        h('td', { class: 'num', 'data-label': '무게(두 알)', text: r.mass.toFixed(1) + ' g' }),
+        h('td', { class: 'num', 'data-label': '눈 축소율', text: fmtPct(r.minif, 2) }),
+        h('td', { class: 'num', 'data-label': '아베수', text: String(r.lens.abbe) })
+      ]);
+      body.appendChild(tr);
+    });
+    if (refocus) { var again = body.querySelector('.pickrow[data-key="' + refocus + '"]'); if (again) again.focus(); }
+
+    var a = rows[0], b = rows[3], lead = $('lensLead');
+    lead.textContent = '';
+    if (Math.abs(meanSE()) < 0.125) {
+      lead.textContent = '도수가 0에 가까우면 어느 굴절률이든 얇고, 눈 크기도 그대로예요. 도수를 넣으면 차이가 보여요.';
+    } else {
+      var thin = 1 - b.etMax / a.etMax, light = 1 - b.mass / a.mass, dPt = (a.minif - b.minif) * 100;
+      var minifPart = Math.abs(dPt) < 0.05 ? '로 거의 그대로예요. '
+        : (dPt > 0 ? '로 ' + dPt.toFixed(2) + '%p 줄어드는 데 그쳐요. ' : '로 ' + (-dPt).toFixed(2) + '%p 늘지만 차이는 아주 작아요. ');
+      var parts = [
+        '지금 도수와 테에서 굴절률을 1.56에서 1.74로 올리면 렌즈 가장자리는 ', em(a.etMax.toFixed(1) + ' → ' + b.etMax.toFixed(1) + ' mm'),
+        '로 ' + Math.round(thin * 100) + '% 얇아지고, 무게는 ', em(a.mass.toFixed(1) + ' → ' + b.mass.toFixed(1) + ' g'),
+        light >= 0.005 ? '으로 ' + Math.round(light * 100) + '% 가벼워져요. ' : (light <= -0.005 ? '으로 조금 늘어요. ' : '으로 거의 같아요. '),
+        '반면 눈 축소율은 ', em(fmtPct(a.minif, 2) + ' → ' + fmtPct(b.minif, 2)), minifPart
+      ];
+      if (vdNow() > 6.5) {
+        var near1 = Sim.compute(S(), photo.geom, { patch: { vd: vdNow() - 1 }, light: true, layout: sim.layout }).summary.minif;
+        parts.push('같은 렌즈를 눈 쪽으로 1 mm만 당겨도 ', em(((sim.summary.minif - near1) * 100).toFixed(2) + '%p'), ' 줄어드니, 눈이 작아 보이는 정도는 굴절률보다 도수와 렌즈~눈 거리가 좌우해요.');
+      } else {
+        parts.push('눈이 작아 보이는 정도는 굴절률보다 도수와 렌즈~눈 거리가 좌우해요.');
+      }
+      parts.forEach(function (c) { lead.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); });
+    }
+    var foot = '단면은 위에서 내려다본 모습이에요(위가 바깥쪽, 아래가 눈 쪽, 눈동자 높이에서 자른 면). 눈동자가 렌즈 중심보다 코 쪽에 있어서 보통 귀 쪽 가장자리가 가장 두꺼워요. '
+      + '굴절률별 축소율 차이는 굴절률 자체보다 렌즈 모양에서 나와요. 가장자리가 두꺼운 렌즈일수록 테에 끼웠을 때 렌즈 뒷면이 눈에서 조금 더 멀어지기 때문이에요(세부 조정의 "렌즈를 테에 끼우는 위치"). '
+      + '고굴절 렌즈가 눈이 덜 작아 보인다는 인상에는 얇아진 가장자리, 줄어든 테두리 왜곡, 코받침 조정으로 달라진 렌즈~눈 거리가 함께 들어 있을 수 있어서, 실제 렌즈로 확인이 필요해요.';
+    if (anyEst) foot += ' "추정"은 공개 사양서가 없어 일반적인 값으로 둔 렌즈예요.';
+    if (anyOut) foot += ' "범위 밖"은 그 굴절률의 완제품 사양서에 없는 도수라 추세를 이어 쓴 값이에요.';
+    $('lensFoot').textContent = foot;
+  }
+
+  /* ── 도수별 그래프 ─────────────────────────────────────────────────── */
+  function renderChart(force) {
+    var xMax = Math.max(12, Math.ceil(-meanSE() / 2) * 2);                   // 난시까지 더한 도수가 −12 D 를 넘으면 가로축을 늘린다
+    var box = $('chartBox'), half = sim.layout.A / 2, se = clamp(meanSE(), -xMax, 0), y = sim.summary.minif * 100;
+    var sig = [state.lensKey, state.camDist, JSON.stringify(state.calib), half.toFixed(1), se.toFixed(3), y.toFixed(2), xMax, sim.summary.astig ? 1 : 0, vdNow(), box.clientWidth].join('|');
+    if (!force && sig === chartSig) return;
+    chartSig = sig;
+    var rows = Sim.curve(state, half, xMax), lens = sim.lens;
+    Charts.lineChart(box, {
+      rows: rows, xMax: xMax,
+      series: [
+        { key: 'v8', name: '8 mm', color: 'var(--ramp-1)' },
+        { key: 'v12', name: '12 mm', color: 'var(--ramp-2)' },
+        { key: 'v16', name: '16 mm', color: 'var(--ramp-3)' }
+      ],
+      now: { S: se, y: y },
+      label: '근시 도수 0에서 ' + MINUS + xMax + ' D까지의 눈 축소율 그래프. 렌즈와 눈 사이 거리 8, 12, 16 mm 세 가지.'
+    });
+    var lead = $('chartLead');
+    lead.textContent = '';
+    ['같은 도수라도 렌즈가 눈에서 멀수록 더 작아 보여요. 선 세 개는 렌즈와 눈 사이 거리예요. 지금 조건(', em((sim.summary.astig ? '난시 절반을 더한 도수 ' : '') + fmtD(se) + ', ' + mmText(vdNow()) + ' mm'), ')은 ', em(fmtChange(sim.summary.minif)), '예요.']
+      .forEach(function (c) { lead.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); });
+
+    var table = h('table', { class: 'plain-table' }), head = h('tr', {}, [h('th', { scope: 'col', text: '도수' })]);
+    Sim.CURVE_VDS.forEach(function (vd) { head.appendChild(h('th', { scope: 'col', text: '거리 ' + vd + ' mm' })); });
+    table.appendChild(h('thead', {}, [head]));
+    var tb = h('tbody');
+    rows.forEach(function (r, i) {
+      if (i % 4) return;
+      var tr = h('tr', {}, [h('th', { scope: 'row', text: fmtD(r.S) })]);
+      Sim.CURVE_VDS.forEach(function (vd) { tr.appendChild(h('td', { text: r['v' + vd].toFixed(1) + '%' })); });
+      tb.appendChild(tr);
+    });
+    table.appendChild(tb);
+    var holder = $('chartTable');
+    holder.textContent = '';
+    holder.appendChild(table);
+    holder.appendChild(h('p', { class: 'fine', text: lens.label + ' 렌즈, 보는 거리 ' + distText(state.camDist) + ' 기준.' }));
+  }
+
+  /* ── 덜 작아 보이게 하는 방법 ──────────────────────────────────────── */
+  function renderTips() {
+    var list = $('tipsList'), s = sim.summary, se = meanSE();
+    list.textContent = '';
+    function tip(title, parts) {
+      var span = h('span');
+      parts.forEach(function (c) { span.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); });
+      list.appendChild(h('li', {}, [h('strong', { text: title }), span]));
+    }
+    if (Math.abs(se) < 0.125) { tip('도수를 넣어 보세요', ['도수가 0이면 눈 크기 변화가 없어요. 도수를 넣으면 방법마다 얼마나 달라지는지 계산해 보여 드려요.']); return; }
+
+    var vd0 = vdNow(), vd2 = Math.max(6, vd0 - 2);
+    if (vd2 < vd0) {
+      var near = Sim.compute(S(), photo.geom, { patch: { vd: vd2 }, light: true, layout: sim.layout }).summary.minif;
+      tip('렌즈를 눈에 더 가깝게', ['코받침을 조정하거나 얼굴에 가깝게 앉는 테를 고르면 렌즈와 눈 사이가 줄어요. ', em(mmText(vd0) + ' → ' + mmText(vd2) + ' mm'), '로 줄이면 ', em(fmtChange(s.minif) + ' → ' + fmtChange(near)), '가 돼요.']);
+    } else {
+      tip('렌즈를 눈에 더 가깝게', ['지금 값이 이미 가장 가까운 거리예요. 속눈썹이 렌즈에 닿지 않는 선까지가 한계예요.']);
+    }
+
+    var sc2 = Math.max(0.86, Math.round((state.frameScale - 0.1) * 100) / 100);
+    if (sc2 < state.frameScale - 0.005) {
+      var small = Sim.compute(S(), photo.geom, { patch: { frameScale: sc2 } }).summary;
+      tip('렌즈가 작은 테 고르기', ['렌즈가 작고 눈동자가 렌즈 가운데에 올수록 가장자리가 얇아져요. 지금 테를 10% 작게 하면 가장 두꺼운 곳이 ', em(s.etMax.toFixed(1) + ' → ' + small.etMax.toFixed(1) + ' mm'), ', 무게는 ', em(s.mass.toFixed(1) + ' → ' + small.mass.toFixed(1) + ' g'), '이 돼요. 눈 크기는 그대로지만 얼굴선이 꺾여 보이는 부분이 줄어요.']);
+    } else {
+      tip('렌즈가 작은 테 고르기', ['렌즈가 작고 눈동자가 렌즈 가운데에 올수록 가장자리가 얇아지고, 얼굴선이 꺾여 보이는 부분도 줄어요.']);
+    }
+
+    if (tableRows) {
+      var cur = null, hi = tableRows[3];
+      tableRows.forEach(function (r) { if (r.key === state.lensKey) cur = r; });
+      if (cur && (cur.key === '174' || cur.key === '180')) cur = tableRows[0];
+      if (cur) {
+        var dm = hi.mass / cur.mass - 1, massPart;
+        if (dm < -0.02) massPart = ['무게도 ', em(cur.mass.toFixed(1) + ' → ' + hi.mass.toFixed(1) + ' g'), '으로 가벼워져요. '];
+        else if (dm <= 0.02) massPart = ['무게는 ', em(cur.mass.toFixed(1) + ' → ' + hi.mass.toFixed(1) + ' g'), '으로 비슷해요. '];
+        else massPart = ['무게는 ', em(cur.mass.toFixed(1) + ' → ' + hi.mass.toFixed(1) + ' g'), '으로 조금 늘어요(고굴절 소재일수록 재질이 무거워서요). '];
+        tip('얇은 렌즈는 두께를 줄이는 선택', [cur.lens.label + '에서 1.74로 바꾸면 가장자리가 ', em(cur.etMax.toFixed(1) + ' → ' + hi.etMax.toFixed(1) + ' mm'), '로 얇아지고, ']
+          .concat(massPart, ['눈 축소율은 ', em(fmtPct(cur.minif, 2) + ' → ' + fmtPct(hi.minif, 2)), Math.abs(cur.minif - hi.minif) < 0.0005 ? '로 거의 같아요.' : '로 조금 달라질 뿐이에요.']));
+      }
+    }
+
+    tip('콘택트렌즈와 비교하면', ['콘택트렌즈는 눈에 붙어 있어서 같은 교정에서도 ', em(fmtChange(Sim.contactMinif(se))), ' 정도만 작아 보여요. 안경은 ', em(fmtChange(s.minif)), '예요.']);
+  }
+
+  /* ── 계산 근거의 실제 대입값 ───────────────────────────────────────── */
+  function renderBasis() {
+    var e = sim.byRx.R, f = e.mag.form, g = photo.geom, list = $('basisLive');
+    var thin = Math.sqrt(e.mag.thinA * e.mag.thinP);
+    var src = g.source === 'sample' ? '예시 그림' : (state.pdMode === 'pd' ? '입력한 PD 기준' : '홍채 지름 기준');
+    var rows = [
+      ['도수 F' + (f.C ? ' (오른쪽 눈, 근시 + 난시의 절반)' : ' (오른쪽 눈)'), fmtD(f.se)],
+      ['렌즈 뒷면에서 눈동자까지 d' + (Math.abs(e.mag.vd - vdNow()) >= 0.05 ? ' (렌즈 모양·보정으로 ' + (e.mag.vd - vdNow() > 0 ? '+' : MINUS) + Math.abs(e.mag.vd - vdNow()).toFixed(1) + ' mm)' : ''),
+        e.mag.vd.toFixed(1) + ' + 3.0 = ' + e.mag.d.toFixed(1) + ' mm'],
+      ['위 공식(얇은 렌즈)으로 구한 M', thin.toFixed(4) + ' (' + fmtChange(1 - thin, 2) + ')'],
+      ['렌즈 두께·곡률·보는 거리까지 넣은 M', e.mag.Mmean.toFixed(4) + ' (' + fmtChange(1 - e.mag.Mmean, 2) + ')'],
+      ['렌즈 앞면 곡률, 중심 두께' + (f.lens.est ? ' (추정)' : (Optics.inSpecRange(f.lens, f.se) ? ' (사양서)' : ' (사양서 범위 밖)')), '+' + f.bc153.toFixed(2) + ' D, ' + f.t.toFixed(1) + ' mm'],
+      ['사진 축척', (1 / g.mmPerPx).toFixed(2) + ' px/mm (' + src + ')']
+    ];
+    list.textContent = '';
+    rows.forEach(function (r) { list.appendChild(h('li', {}, [h('span', { text: r[0] }), h('b', { text: r[1] })])); });
+  }
+
+  /* ── 한 번의 갱신 ──────────────────────────────────────────────────── */
+  function applyScale() {
+    var g = photo.geom, target = state.pdMode === 'pd' ? state.pdMm / g.pdPx : photo.irisMmPerPx;
+    if (Math.abs(target - g.mmPerPx) > 1e-9) { FaceDetect.rescale(g, target); geomRev++; }
+  }
+  function update() {
+    dirty = false;
+    if (!photo) return;
+    if (photo.detecting) { compose(); paint(); return; }
+    applyScale();
+    sim = Sim.compute(S(), photo.geom);
+    compose(); paint();
+    renderResults(); renderOutputs(); renderLensThickness();
+    if ($('deep').open) renderDeep();
+    renderReal();
+    paintRanges();
+    queueSave();
+  }
+  /* 굴절률 단추 아래에 지금 도수·테에서의 가장자리 두께를 적어, 굴절률을 바꾸면 무엇이 달라지는지 바로 보이게 한다 */
+  function renderLensThickness() {
+    var rows = Sim.lensTable(S(), photo.geom, sim.layout), byKey = {};
+    rows.forEach(function (r) { byKey[r.key] = r; });
+    Array.prototype.forEach.call($('lensSeg').children, function (b) {
+      var r = byKey[b.getAttribute('data-key')];
+      if (!r) return;
+      var t = r.etMax.toFixed(1) + ' mm';
+      b.querySelector('span').textContent = t;
+      b.setAttribute('aria-label', b.querySelector('b').textContent + ' ' + (LENS_HINT[r.key] || '') + ', 가장자리 두께 ' + t);
+    });
+  }
+  /* 자세히 보기 안쪽: 굴절률 비교표, 그래프, 덜 작아 보이는 방법, 계산 근거 */
+  function renderDeep() {
+    if (!sim || !photo || photo.detecting) return;
+    renderLensTable(); renderChart(false); renderTips(); renderBasis();
+  }
+  function schedule() {
+    if (dirty) return;
+    dirty = true;
+    window.requestAnimationFrame(function () {
+      try { update(); } catch (err) { dirty = false; if (window.console) console.error(err); }
+    });
+  }
+
+  /* ── 사진 ──────────────────────────────────────────────────────────── */
+  function setStatus(text, tone) {
+    var s = $('photoStatus');
+    s.textContent = text;
+    if (tone) s.setAttribute('data-tone', tone); else s.removeAttribute('data-tone');
+  }
+  function setNow(text) { $('photoNow').textContent = text; }
+  var BUSY_TEXT = '얼굴을 찾는 중…';
+  function photoLabel() { return photo && photo.kind === 'user' ? '내 사진' : (photo && photo.kind === 'camera' ? '카메라' : '예시 얼굴'); }
+  function setPhoto(canvas, geom, kind, flags) {
+    if (photo && photo.canvas !== canvas) Render.forgetSource(photo.canvas);
+    photo = { canvas: canvas, geom: geom, kind: kind, irisMmPerPx: geom.mmPerPx, guess: !!(flags && flags.guess), detecting: !!(flags && flags.detecting), flip: !!(flags && flags.flip) };
+    geomRev++;
+    setHidden($('sampleChip'), kind !== 'sample');
+    $('busyChip').textContent = BUSY_TEXT;
+    setHidden($('busyChip'), !photo.detecting);
+    setHidden($('btnAdjust'), kind !== 'user' || photo.detecting);     // 눈 위치 맞추기는 내 사진일 때만
+    $('viewer').setAttribute('data-busy', photo.detecting ? '1' : '0');
+    schedule();
+  }
+  function useSample() {
+    endLive();
+    loadToken++;
+    exitAdjust();
+    clearReal();
+    var c = document.createElement('canvas');
+    SampleFace.draw(c);
+    setPhoto(c, FaceDetect.finalize(SampleFace.geometry()), 'sample');
+    setStatus(''); setNow('예시 얼굴');
+  }
+  function decodeViaImg(file) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(file), img = new Image();
+      img.onload = function () { URL.revokeObjectURL(url); resolve(img); };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('decode')); };
+      img.src = url;
+    });
+  }
+  function decode(file) {
+    if (window.createImageBitmap) {
+      return window.createImageBitmap(file, { imageOrientation: 'from-image' }).catch(function () { return decodeViaImg(file); });
+    }
+    return decodeViaImg(file);
+  }
+  /* 원본의 한 영역을 작업용 캔버스로 옮긴다 */
+  function workingCanvas(src, sx, sy, sw, sh, k) {
+    var c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(sw * k)); c.height = Math.max(1, Math.round(sh * k));
+    c.getContext('2d', { willReadFrequently: true }).drawImage(src, sx, sy, sw, sh, 0, 0, c.width, c.height);
+    return c;
+  }
+  /* 줄여서 본 사진(배율 k)에서 얼굴이 작게 잡혔을 때, 원본(bw×bh)에서 다시 자를 영역을 정한다.
+   * 화면에 보이는 범위(얼굴 폭의 1.5배 × 1.9배)보다 조금 넉넉한 얼굴 폭의 2.1배 × 2.6배를 자른다.
+   * 원본에 남는 해상도가 없거나 얻는 게 25% 미만이면 null */
+  function closeUpPlan(g, k, bw, bh) {
+    if (!(k < 1)) return null;
+    var faceW = Math.hypot(g.faceR.x - g.faceL.x, g.faceR.y - g.faceL.y);
+    if (!(faceW > g.pdPx * 1.4)) faceW = g.pdPx * 2.2;
+    var w = Math.min(bw, Math.round(faceW * 2.1 / k)), h = Math.min(bh, Math.round(faceW * 2.6 / k));
+    var k2 = Math.min(1, MAX_SIDE / Math.max(w, h));
+    if (!(w > 8 && h > 8) || k2 < k * 1.25) return null;
+    var cx = g.mid.x / k, cy = (g.mid.y + faceW * 0.14) / k;
+    return { x: Math.round(clamp(cx - w / 2, 0, bw - w)), y: Math.round(clamp(cy - h / 2, 0, bh - h)), w: w, h: h, k: k2 };
+  }
+  /* 사진에서 잰 눈동자 사이 거리가 보통 범위를 벗어났을 때만 알린다 */
+  function pdWarning(g) {
+    var pd = g.pdMm;
+    if (!(pd < 52 || pd > 74)) return '';
+    return '눈 사이 거리가 약 ' + pd.toFixed(0) + ' mm로 나왔어요. 보통(54~72 mm)과 달라서 크기가 어긋났을 수 있어요. 세부 조정에서 내 PD를 넣으면 정확해져요.';
+  }
+  async function handleFile(file) {
+    if (!file) return;
+    if (live) stopCamera();                 // 카메라를 보던 중이면 끄고(전에 보던 사진으로 돌아간 뒤) 새 사진을 연다
+    var token = ++loadToken;
+    exitAdjust();
+    clearReal();
+    setStatus(''); setNow('여는 중…');
+    var bmp;
+    function unreadable() { setNow(photoLabel()); setStatus('이 파일은 열 수 없어요. JPG나 PNG 사진으로 올려 주세요.', 'warn'); }
+    try { bmp = await decode(file); }
+    catch (e) { if (token === loadToken) unreadable(); return; }
+    if (token !== loadToken) return;
+    var bw = bmp.naturalWidth || bmp.width, bh = bmp.naturalHeight || bmp.height;
+    if (!(bw > 0 && bh > 0)) { unreadable(); return; }
+    await usePicture(bmp, bw, bh, token, false);
+  }
+  /* 원본 그림(파일에서 푼 것, 또는 카메라에서 찍은 장면)을 내 사진으로 쓴다. flip: 좌우가 뒤집힌 그림인지 */
+  async function usePicture(bmp, bw, bh, token, flip, carry) {
+    var k = Math.min(1, MAX_SIDE / Math.max(bw, bh));
+    var c = workingCanvas(bmp, 0, 0, bw, bh, k);
+    function done() { if (bmp && bmp.close) bmp.close(); bmp = null; }
+
+    setPhoto(c, FaceDetect.guessGeometry(c.width, c.height), 'user', { guess: true, detecting: true, flip: flip });
+    setNow('얼굴 찾는 중…');
+    setStatus(FaceDetect.loadedFrom() ? '' : '처음에는 얼굴 인식 엔진(약 13 MB)을 받아오느라 조금 걸려요.');
+    var geom = null, failed = false, map = { x: 0, y: 0, k: k };
+    try { geom = await FaceDetect.detect(c); } catch (e) { failed = true; if (window.console) console.warn('얼굴 인식 실패', e); }
+    if (token !== loadToken) { done(); return; }
+
+    /* 얼굴이 사진의 일부만 차지하면, 원본에서 얼굴 둘레만 다시 잘라 더 선명한 사진으로 한 번 더 찾는다 */
+    var plan = geom && closeUpPlan(geom, k, bw, bh);
+    if (plan) {
+      var c2 = workingCanvas(bmp, plan.x, plan.y, plan.w, plan.h, plan.k), geom2 = null;
+      try { geom2 = await FaceDetect.detect(c2); } catch (e) { /* 처음 찾은 결과를 그대로 쓴다 */ }
+      if (token !== loadToken) { done(); return; }
+      if (geom2) { c = c2; geom = geom2; map = { x: plan.x, y: plan.y, k: plan.k }; }
+    }
+    var patches = geom ? eyePatches(bmp, geom, map) : null;     // '실제 안경과 비교하기'에서 눈동자 지름을 원본 해상도로 잴 때 쓴다
+    done();
+
+    if (geom) {
+      setPhoto(c, geom, 'user', { flip: flip });
+      photo.patches = patches;
+      if (carry && carry.vd > 0) photo.vdCarry = carry.vd;       // 카메라에서 찍은 장면은 그동안 여러 장면에서 어림해 둔 값을 이어 쓴다
+      setNow('내 사진');
+      setStatus([pdWarning(geom)].concat(geom.warnings).filter(Boolean).join(' '), 'warn');     // 알릴 일이 없으면 빈 줄(숨김)
+    } else {
+      setPhoto(c, FaceDetect.guessGeometry(c.width, c.height), 'user', { guess: true, flip: flip });
+      setNow('내 사진');
+      setStatus(failed
+        ? '얼굴 인식 엔진을 불러오지 못했어요(처음 한 번은 인터넷이 필요해요). 동그라미 두 개를 눈동자에 맞춰 주세요.'
+        : '얼굴을 못 찾았어요. 동그라미 두 개를 눈동자에 맞춰 주세요.', 'warn');
+      enterAdjust();
+    }
+  }
+
+  /* ── 카메라 실시간 ─────────────────────────────────────────────────────
+   * 카메라 영상의 장면마다 얼굴을 따라가며(live.js) 쓰기 전·후 그림을 다시 그린다.
+   * 도수·렌즈·테를 바꾸면 평소처럼 update()가 돌고, 그 사이 장면들은 그림만 새로 그린다(숫자 칸은 가끔만 고친다). */
+  var CAM_ASK_KEY = 'eyeMinifSim.camAsk', camAsked = false;
+  function camSupported() { return !!(Live && Live.supported()); }
+  function camButton(on) {                   // 카메라를 쓸 수 있는 곳에서는 카메라가 첫 번째 단추
+    setHidden($('btnCam'), !on);
+    $('photoRow').classList.toggle('has-cam', on);
+    $('btnUpload').classList.toggle('btn-primary', !on);
+  }
+  /* 카메라를 아예 내주지 않는 곳(휴대폰 앱 등)이라고 화면이 알려 주면 단추를 감춘다. 알 수 없으면 그대로 둔다 */
+  function camCheck() {
+    var c = window.claude;
+    if (!c || typeof c.use !== 'function') return;
+    Promise.resolve().then(function () { return c.use('permissions'); }).then(function (p) {
+      return p && typeof p.state === 'function' ? p.state('camera') : null;
+    }).then(function (s) {
+      if (s === 'unavailable' && !live && !camStarting) camButton(false);
+    }).catch(function () { /* 알 수 없으면 단추를 둔다. 눌렀을 때 안 되면 그때 알려 준다 */ });
+  }
+  function camFlag(on) {
+    try { if (on) window.localStorage.setItem(CAM_ASK_KEY, String(Date.now())); else window.localStorage.removeItem(CAM_ASK_KEY); } catch (e) { /* 없어도 동작한다 */ }
+  }
+  function camUI(on) {
+    setHidden($('photoRow'), on); setHidden($('camRow'), !on);
+    setHidden($('liveChip'), !on);
+    if (on) { setHidden($('sampleChip'), true); setHidden($('btnAdjust'), true); }
+  }
+  function camErrorText(err) {
+    var name = err && err.name;
+    if (name === 'NotFoundError' || name === 'OverconstrainedError' || name === 'DevicesNotFoundError') return '카메라를 찾지 못했어요. 사진을 올려서 볼 수 있어요.';
+    if (name === 'NotReadableError' || name === 'TrackStartError') return '카메라를 열지 못했어요. 다른 앱이 카메라를 쓰고 있는지 확인해 주세요.';
+    if ((name === 'NotAllowedError' || name === 'SecurityError') && !camAsked)      // 처음: 허용을 묻는 창이 떠 있을 수 있다(허용하면 화면이 새로 열리는 곳도 있다)
+      return '카메라를 아직 쓸 수 없어요. 허용할지 묻는 창이 뜨면 허용한 뒤 \'카메라 켜기\'를 한 번 더 눌러 주세요.';
+    return '여기서는 카메라를 쓸 수 없어요. 사진을 올려서 볼 수 있어요.';
+  }
+  async function startCamera() {
+    if (live || camStarting || !camSupported()) return;
+    camStarting = true;
+    var token = ++loadToken, prev = photo;
+    exitAdjust();
+    setStatus(''); setNow('카메라 켜는 중…');
+    camFlag(true);                           // 허용 창에서 허용하면 화면이 새로 열리는 곳이 있다. 그때 한 번 더 누르라고 알려 주려고 적어 둔다
+    try {
+      await Live.start({ onFrame: liveFrame, onEnd: liveEnded });
+    } catch (err) {
+      var refused = err && (err.name === 'NotAllowedError' || err.name === 'SecurityError');
+      camStarting = false;
+      if (!refused || camAsked) camFlag(false);                 // 처음 거절된 것이면 적어 둔 채로 둔다(허용 뒤 새로 열린 화면에서 안내하려고)
+      if (token === loadToken) { setNow(photoLabel()); setStatus(camErrorText(err), 'warn'); }
+      if (refused) camAsked = true;
+      return;
+    }
+    camStarting = false; camFlag(false);
+    if (token !== loadToken) { Live.stop(); return; }          // 켜지는 사이에 다른 사진을 골랐다
+    live = { prev: prev, crop: null, follow: false, key: '', seen: 0, lastDom: 0, tPrev: 0, said: null, pd: 0, vd: 0 };
+    camUI(true);
+    setNow('카메라'); setStatus('');
+    if (!twoColumns() && $('viewerCard').scrollIntoView) $('viewerCard').scrollIntoView({ block: 'nearest' });
+  }
+  /* 카메라를 끄고 단추들을 사진 모드로 돌려놓는다. 무엇을 보여 줄지는 부른 쪽이 정한다 */
+  function endLive() {
+    if (!live) return null;
+    var was = live;
+    live = null;
+    Live.stop();
+    camUI(false);
+    $('busyChip').textContent = BUSY_TEXT; setHidden($('busyChip'), true);
+    return was;
+  }
+  function restorePhoto(prev) {
+    if (prev && prev.kind === 'user' && !prev.detecting) {
+      if (photo && photo.canvas !== prev.canvas) Render.forgetSource(photo.canvas);
+      photo = prev; geomRev++;
+      setHidden($('sampleChip'), true); setHidden($('btnAdjust'), false);
+      setNow('내 사진');
+      schedule();
+    } else useSample();
+  }
+  function stopCamera() {                    // 끄기 단추: 켜기 전에 보던 사진으로 돌아간다
+    var was = endLive();
+    if (!was) return;
+    loadToken++;
+    restorePhoto(was.prev);
+    setStatus('');
+  }
+  function liveEnded(reason) {               // 화면을 떠났거나 카메라 연결이 끊겼을 때
+    var was = endLive();
+    if (!was) return;
+    loadToken++;
+    restorePhoto(was.prev);
+    if (reason === 'hidden') setStatus('화면을 떠나서 카메라를 껐어요.');
+    else setStatus('카메라 연결이 끊겼어요.', 'warn');
+  }
+  function shootCamera() {                   // 지금 장면을 내 사진으로(저장하거나 실제 안경과 비교할 때)
+    if (!live) return;
+    var shot = Live.snapshot(), was = endLive();
+    if (!shot) { loadToken++; restorePhoto(was.prev); return; }
+    var token = ++loadToken;
+    clearReal();
+    setStatus('');
+    usePicture(shot, shot.width, shot.height, token, true, { vd: was.vd });
+  }
+  function liveSay(text) {
+    if (live.said === text) return;
+    live.said = text;
+    $('busyChip').textContent = text || BUSY_TEXT;
+    setHidden($('busyChip'), !text);
+  }
+  /* 카메라 화면에서 보여 줄 범위. 얼굴을 장면마다 정확히 가운데로 당기면 배경이 떨리고, 고개를 움직여도 화면이 그대로라 어색하다.
+     그래서 범위를 붙잡아 두고, 얼굴이 가운데에서 꽤 벗어나거나 크기가 많이 달라졌을 때만 부드럽게 다시 맞춘다. */
+  function liveCrop(dt) {
+    var W = photo.canvas.width, H = photo.canvas.height, zoom = state.view.zoom, key = zoom + ':' + W + 'x' + H, c = live.crop;
+    if (photo.detecting) {
+      if (c && live.key === key) return;                         // 얼굴을 놓친 동안에는 보던 범위 그대로
+      var ar = zoom === 'eyes' ? 2.4 : 0.8, w = Math.min(W, H * ar), hh = w / ar;
+      live.crop = { x: (W - w) / 2, y: (H - hh) / 2, w: w, h: hh }; live.key = key; live.follow = true;
+      return;
+    }
+    var t = cropRect(zoom);
+    if (!c || live.key !== key) { live.crop = t; live.key = key; live.follow = false; return; }
+    var dx = (t.x + t.w / 2 - c.x - c.w / 2) / c.w, dy = (t.y + t.h / 2 - c.y - c.h / 2) / c.h, ds = Math.log(t.w / c.w);
+    if (!live.follow && (Math.abs(dx) > 0.12 || Math.abs(dy) > 0.12 || Math.abs(ds) > 0.14)) live.follow = true;
+    if (!live.follow) return;
+    var a = 1 - Math.exp(-dt / 0.3);
+    c.x += (t.x - c.x) * a; c.y += (t.y - c.y) * a; c.w += (t.w - c.w) * a; c.h += (t.h - c.h) * a;
+    if (Math.abs(dx) < 0.015 && Math.abs(dy) < 0.015 && Math.abs(ds) < 0.02) live.follow = false;
+  }
+  function liveFrame(canvas, geom, info) {
+    if (!live) return;
+    if (info.engine === 'failed') {
+      stopCamera();
+      setStatus('얼굴 인식 엔진을 불러오지 못했어요(처음 한 번은 인터넷이 필요해요). 사진을 올려서 볼 수 있어요.', 'warn');
+      return;
+    }
+    var W = canvas.width, H = canvas.height;
+    if (!photo || photo.kind !== 'camera' || photo.canvas !== canvas) {
+      var g0 = FaceDetect.guessGeometry(W, H);
+      photo = { canvas: canvas, geom: g0, kind: 'camera', irisMmPerPx: g0.mmPerPx, guess: false, detecting: true, flip: true };
+      $('viewer').setAttribute('data-busy', '0');
+    }
+    if (geom) {
+      /* 한 사람의 두 눈 사이 거리는 변하지 않는다. 장면마다 조금씩 다르게 재어지는 값을 그대로 쓰면 두께·무게 숫자가 0.1씩 흔들리므로,
+         숫자 계산에는 붙잡아 둔 값을 쓰고(0.5 mm 넘게 벗어날 때만 바꾼다), 그림의 축척은 장면마다 잰 대로 부드럽게 따라간다. */
+      var pd = geom.pdPx * geom.mmPerPx;
+      if (!live.pd || Math.abs(pd - live.pd) > 0.5) live.pd = pd;
+      photo.geom = geom; photo.irisMmPerPx = geom.mmPerPx; photo.detecting = false; live.seen = info.t;
+    } else if (photo.detecting || info.t - live.seen > 250 || photo.geom.W !== W) {    // 한두 장면 놓친 것은 앞 장면 자리 그대로 둔다
+      if (photo.geom.W !== W || photo.geom.H !== H) { photo.geom = FaceDetect.guessGeometry(W, H); photo.irisMmPerPx = photo.geom.mmPerPx; }
+      photo.detecting = true;
+      if (info.t - live.seen > 1500) { live.pd = 0; live.vd = 0; }   // 한동안 얼굴이 없었으면 다른 사람일 수 있다
+    }
+    geomRev++;
+    liveSay(info.engine !== 'ready' ? '얼굴 인식 준비 중…' : (photo.detecting ? '얼굴을 화면 가운데에 비춰 주세요' : ''));
+    var dt = live.tPrev ? clamp((info.t - live.tPrev) / 1000, 0.001, 0.2) : 0.033;
+    live.tPrev = info.t;
+    if (photo.detecting) { liveCrop(dt); compose(); paint(); return; }
+    applyScale();
+    photo.geom.pdFit = state.pdMode === 'pd' ? photo.geom.pdMm : live.pd;
+    /* 렌즈와 눈 사이 거리 어림도 붙잡아 둔다(1 mm 단위, 0.7 mm 넘게 벗어날 때만 바꾼다). 그러지 않으면 축소율 숫자가 흔들린다 */
+    var ve = photo.geom.vdEst;
+    if (ve > 0 && (!live.vd || Math.abs(ve - live.vd) > 0.7)) live.vd = Math.round(ve);
+    sim = Sim.compute(S(), photo.geom);
+    liveCrop(dt);
+    compose(); paint();
+    if (info.t - live.lastDom > 1000) {                         // 숫자 칸은 가끔만(도수 등을 바꾸면 update()가 바로 고친다)
+      live.lastDom = info.t;
+      renderResults(); renderOutputs(); renderLensThickness();
+      if ($('deep').open) renderDeep();
+    }
+  }
+
+  /* ── 눈 위치 직접 맞추기 ───────────────────────────────────────────── */
+  var SVG_NS = 'http://www.w3.org/2000/svg';
+  function svgEl(name, attrs) { var e = document.createElementNS(SVG_NS, name); for (var k in attrs) e.setAttribute(k, attrs[k]); return e; }
+  function enterAdjust() {
+    if (!photo || photo.detecting) return;
+    var g = photo.geom, W = photo.canvas.width, H = photo.canvas.height;
+    var crop = photo.guess ? { x: 0, y: 0, w: W, h: H } : cropRect('face');
+    adjust = {
+      a: { x: g.eyes.L.pupil.x, y: g.eyes.L.pupil.y }, b: { x: g.eyes.R.pupil.x, y: g.eyes.R.pupil.y },
+      r: (g.eyes.L.irisR + g.eyes.R.irisR) / 2, crop: crop
+    };
+    var sl = $('adjustIris');
+    sl.min = '2'; sl.max = String(Math.max(20, Math.round(crop.w * 0.1))); sl.step = '0.25'; sl.value = String(adjust.r);
+    paintRange(sl);
+    buildAdjustLayer();
+    applyView();
+    Array.prototype.forEach.call($('adjustLayer').querySelectorAll('.ring'), function (r) { r._place(); });
+    if ($('viewerCard').scrollIntoView) $('viewerCard').scrollIntoView({ block: 'nearest' });
+  }
+  function exitAdjust() {
+    if (!adjust) return;
+    adjust = null;
+    applyView();
+    schedule();
+  }
+  function buildAdjustLayer() {
+    var svg = $('adjustLayer'), c = adjust.crop, W = photo.canvas.width, H = photo.canvas.height;
+    svg.textContent = '';
+    svg.setAttribute('viewBox', c.x + ' ' + c.y + ' ' + c.w + ' ' + c.h);
+    svg.setAttribute('preserveAspectRatio', 'none');
+    function toImage(e) {
+      var r = svg.getBoundingClientRect();
+      return { x: c.x + (e.clientX - r.left) / r.width * c.w, y: c.y + (e.clientY - r.top) / r.height * c.h };
+    }
+    ['a', 'b'].forEach(function (k, i) {
+      var hit = svgEl('circle', { class: 'hit' });     // 손가락으로 잡기 쉽게 동그라미보다 넓은 투명 영역
+      var ring = svgEl('circle', { class: 'ring', tabindex: '0', role: 'button', 'aria-label': (i ? '오른쪽' : '왼쪽') + ' 동그라미. 방향키로 옮길 수 있어요.' });
+      var dot = svgEl('circle', { class: 'dot', r: Math.max(1.2, c.w / 280) });
+      var grab = null;
+      function place() {
+        var shown = svg.getBoundingClientRect().width || 480;
+        [hit, ring, dot].forEach(function (el) { el.setAttribute('cx', adjust[k].x); el.setAttribute('cy', adjust[k].y); });
+        ring.setAttribute('r', adjust.r);
+        hit.setAttribute('r', Math.max(adjust.r * 1.15, 24 * c.w / shown));
+      }
+      ring._place = place;
+      hit.addEventListener('pointerdown', function (e) {
+        var p = toImage(e);
+        grab = { dx: adjust[k].x - p.x, dy: adjust[k].y - p.y };
+        try { hit.setPointerCapture(e.pointerId); } catch (err) { /* 일부 브라우저는 SVG 요소에서 지원하지 않음 */ }
+        e.preventDefault();
+      });
+      hit.addEventListener('pointermove', function (e) {
+        if (!grab || !adjust) return;
+        var p = toImage(e);
+        adjust[k].x = clamp(p.x + grab.dx, 0, W); adjust[k].y = clamp(p.y + grab.dy, 0, H);
+        place();
+      });
+      function release() { grab = null; }
+      hit.addEventListener('pointerup', release);
+      hit.addEventListener('pointercancel', release);
+      ring.addEventListener('keydown', function (e) {
+        var step = (e.shiftKey ? 5 : 1) * Math.max(1, c.w / 600), moved = true;
+        if (e.key === 'ArrowLeft') adjust[k].x -= step; else if (e.key === 'ArrowRight') adjust[k].x += step;
+        else if (e.key === 'ArrowUp') adjust[k].y -= step; else if (e.key === 'ArrowDown') adjust[k].y += step; else moved = false;
+        if (moved) { adjust[k].x = clamp(adjust[k].x, 0, W); adjust[k].y = clamp(adjust[k].y, 0, H); place(); e.preventDefault(); }
+      });
+      svg.appendChild(hit); svg.appendChild(ring); svg.appendChild(dot);
+      place();
+    });
+  }
+  function applyAdjust() {
+    if (!adjust || !photo) return;
+    var g = FaceDetect.manualGeometry(photo.canvas.width, photo.canvas.height, adjust.a, adjust.b, adjust.r);
+    if (photo.geom && photo.geom.bridgeAhead != null) {          // 얼굴 모양에서 어림한 렌즈와 눈 사이 거리는 눈 위치를 고쳐도 그대로 쓴다(축척이 바뀐 만큼만 고친다)
+      g.bridgeAhead = photo.geom.bridgeAhead * g.mmPerPx / photo.geom.mmPerPx; g.vdEst = FaceDetect.vdFromBridge(g.bridgeAhead);
+    }
+    photo.geom = g; photo.irisMmPerPx = g.mmPerPx; photo.guess = false;
+    photo.patches = null; photo.fits = null;
+    geomRev++;
+    adjust = null;
+    applyView();
+    setStatus(pdWarning(g), 'warn');
+    schedule();
+  }
+
+  /* ── 결과 카드 저장 ────────────────────────────────────────────────── */
+  function roundRect(ctx, x, y, w, hh, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + hh, r); ctx.arcTo(x + w, y + hh, x, y + hh, r);
+    ctx.arcTo(x, y + hh, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+  }
+  function displayFont(px) { return displayReady ? '400 ' + px + 'px "Bagel Fat One", ' + FONT_BODY : '800 ' + px + 'px ' + FONT_BODY; }
+  function bodyFont(weight, px) { return weight + ' ' + px + 'px ' + FONT_BODY; }
+  /* 글자가 칸을 넘치면 들어갈 때까지 크기를 줄인다 */
+  function fitFont(ctx, text, weight, px, maxW, minPx) {
+    var size = px;
+    ctx.font = bodyFont(weight, size);
+    while (size > minPx && ctx.measureText(text).width > maxW) { size -= 1; ctx.font = bodyFont(weight, size); }
+  }
+  /* 저장용 그림은 그리는 순간에 글꼴이 준비돼 있어야 해서, 카드에 나올 글자를 미리 받아 둔다 */
+  function warmFonts() {
+    if (!document.fonts || !document.fonts.load) return;
+    var words = ['안구 축소율 시뮬레이터', '안경 쓰면 내 눈은?', '쓰기 전', '쓴 후', '눈 크기 변화 눈동자 기준 원래 크기의 로 보여요 거의 그대로예요',
+      '도수 렌즈 유리 가장자리 두께 무게 렌즈와 눈 사이', '광학 계산으로 얻은 예측값이에요. 실제 모습과 다를 수 있어요.', '예시 얼굴 그림',
+      '0123456789.%+×°·/() RL mm g ' + MINUS];
+    [0, 0.01, 0.04, 0.07, 0.1].forEach(function (m) { words.push(Sim.verdict(m).text); });
+    Frames.LIST.forEach(function (f) { words.push(f.name); });
+    var text = words.join(' ');
+    try {
+      document.fonts.load('400 40px "Bagel Fat One"', '안경 쓰면 내 눈은? 0123456789.%+' + MINUS).then(function (faces) { displayReady = faces.length > 0; }, function () {});
+      ['800', '700', '600'].forEach(function (w) { document.fonts.load(w + ' 24px "Gothic A1"', text).then(function () {}, function () {}); });
+    } catch (e) { /* 글꼴을 못 받아도 기기에 있는 글꼴로 그린다 */ }
+  }
+  /* 시력검사표의 고리(란돌트 고리): 가운데 (x, y), 고리 중심선 반지름 r, 트인 방향 deg */
+  function landoltRing(ctx, x, y, r, deg, color) {
+    ctx.save();
+    ctx.translate(x, y); ctx.rotate(deg * Math.PI / 180);
+    ctx.strokeStyle = color; ctx.lineWidth = r / 2; ctx.lineCap = 'butt';
+    ctx.beginPath(); ctx.arc(0, 0, r, 0.2527, Math.PI * 2 - 0.2527); ctx.stroke();
+    ctx.restore();
+  }
+  /* 화면과 같은 모양의 세로 카드: 머리띠 → 인화지(쓰기 전후 사진 + 결과 스티커) → 고른 조건 */
+  function buildShareCanvas() {
+    var crop = currentCrop(), stacked = crop.w / crop.h > 1.4, s = sim.summary, v = Sim.verdict(s.minif);
+    var W = 1080, M = 48, pad = 18, gap = 12, capH = 176;
+    var innerW = W - 2 * M - 2 * pad;
+    var pw = stacked ? innerW : Math.round((innerW - gap) / 2), ph = Math.round(pw * crop.h / crop.w);
+    var photosH = stacked ? ph * 2 + gap : ph;
+    var printY = 212, printH = pad + photosH + capH, H = printY + printH + 196;
+    var cv = document.createElement('canvas');
+    cv.width = W; cv.height = H;
+    var ctx = cv.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.textBaseline = 'alphabetic';
+
+    ctx.fillStyle = CARD.bg; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = CARD.hero; ctx.fillRect(0, 0, W, printY + 124);
+    landoltRing(ctx, M + 15, 66, 12, 0, CARD.lemon);
+    ctx.fillStyle = '#EEF2FF'; ctx.font = bodyFont('700', 27);
+    ctx.fillText('안구 축소율 시뮬레이터', M + 42, 76);
+    var rx = W - M - 8, radii = [5, 6.6, 8.6, 11.2, 14.4], turns = [90, 270, 180, 90, 0];
+    radii.forEach(function (r, i) {
+      rx -= r * 1.25;
+      landoltRing(ctx, rx, 66, r, turns[i], i === 0 ? CARD.lemon : 'rgba(255, 255, 255, 0.55)');
+      rx -= r * 1.25 + 15;
+    });
+    ctx.fillStyle = '#FFFFFF'; ctx.font = displayFont(66);
+    ctx.fillText('안경 쓰면 내 눈은?', M, 164);
+
+    var px0 = M, pw0 = W - 2 * M;
+    ctx.save();
+    ctx.shadowColor = 'rgba(20, 30, 90, 0.24)'; ctx.shadowBlur = 36; ctx.shadowOffsetY = 14;
+    ctx.fillStyle = CARD.paper; roundRect(ctx, px0, printY, pw0, printH, 40); ctx.fill();
+    ctx.restore();
+
+    function pane(src, x, y, label, after) {
+      ctx.save();
+      roundRect(ctx, x, y, pw, ph, 24); ctx.clip();
+      ctx.fillStyle = '#10142B'; ctx.fillRect(x, y, pw, ph);
+      ctx.drawImage(src, crop.x, crop.y, crop.w, crop.h, x, y, pw, ph);
+      ctx.restore();
+      ctx.font = bodyFont('800', 25);
+      var tw = ctx.measureText(label).width + 36;
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.28)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 2;
+      ctx.fillStyle = after ? CARD.pop : '#FFFFFF';
+      roundRect(ctx, x + 16, y + 16, tw, 46, 23); ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = CARD.ink; ctx.textBaseline = 'middle';
+      ctx.fillText(label, x + 34, y + 40);
+      ctx.textBaseline = 'alphabetic';
+    }
+    var x0 = px0 + pad, y0 = printY + pad;
+    pane(beforeCanvas, x0, y0, '쓰기 전', false);
+    pane(afterCanvas, stacked ? x0 : x0 + pw + gap, stacked ? y0 + ph + gap : y0, '쓴 후', true);
+
+    /* 결과 스티커: 사진 아래 가장자리에 걸쳐 비스듬히 붙인다 */
+    var big = fmtChange(s.minif), capY = y0 + photosH;
+    ctx.font = displayFont(92);
+    var sw = ctx.measureText(big).width + 64, sh = 124;
+    ctx.save();
+    ctx.translate(x0 + 12 + sw / 2, capY + 62); ctx.rotate(-4 * Math.PI / 180);
+    ctx.fillStyle = CARD.ink; roundRect(ctx, -sw / 2 + 7, -sh / 2 + 7, sw, sh, 30); ctx.fill();
+    ctx.fillStyle = STICKER[v.level] || CARD.lemon; roundRect(ctx, -sw / 2, -sh / 2, sw, sh, 30); ctx.fill();
+    ctx.strokeStyle = CARD.ink; ctx.lineWidth = 5; ctx.stroke();
+    ctx.fillStyle = CARD.ink; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(big, 0, displayReady ? 8 : 4);
+    ctx.restore();
+
+    var tx = x0 + 12 + sw + 36, tw2 = px0 + pw0 - pad - 8 - tx;
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = CARD.ink3; fitFont(ctx, '눈 크기 변화 · 눈동자 기준', '700', 23, tw2, 16);
+    ctx.fillText('눈 크기 변화 · 눈동자 기준', tx, capY + 54);
+    ctx.fillStyle = CARD.ink; fitFont(ctx, v.text, '800', 40, tw2, 24);
+    ctx.fillText(v.text, tx, capY + 102);
+    var note = Math.abs(s.minif) * 100 >= 0.05 ? '원래 크기의 ' + (100 - s.minif * 100).toFixed(1) + '%로 보여요' : '눈 크기는 거의 그대로예요';
+    ctx.fillStyle = CARD.ink2; fitFont(ctx, note, '600', 26, tw2, 18);
+    ctx.fillText(note, tx, capY + 142);
+
+    var by = printY + printH + 60;
+    var spec = tagText() + ' · ' + sim.frame.name;
+    ctx.fillStyle = CARD.ink; fitFont(ctx, spec, '800', 30, W - 2 * M, 18);
+    ctx.fillText(spec, M, by);
+    var more = '렌즈 가장자리 두께 ' + s.etMax.toFixed(1) + ' mm · 렌즈 무게 ' + s.mass.toFixed(1) + ' g · 렌즈와 눈 사이 ' + mmText(vdNow()) + ' mm';
+    ctx.fillStyle = CARD.ink2; fitFont(ctx, more, '600', 25, W - 2 * M, 16);
+    ctx.fillText(more, M, by + 44);
+    var foot = '광학 계산으로 얻은 예측값이에요. 실제 모습과 다를 수 있어요.' + (photo.kind === 'sample' ? ' (예시 얼굴 그림)' : '');
+    ctx.fillStyle = CARD.ink3; fitFont(ctx, foot, '600', 21, W - 2 * M, 14);
+    ctx.fillText(foot, M, by + 94);
+    return cv;
+  }
+  function canvasBlob(cv) {
+    var b64 = cv.toDataURL('image/png').split(',')[1], bin = window.atob(b64), n = bin.length, u8 = new Uint8Array(n);
+    for (var i = 0; i < n; i++) u8[i] = bin.charCodeAt(i);
+    return new Blob([u8], { type: 'image/png' });
+  }
+  function initSave() {
+    var c = window.claude;
+    function show() { setHidden($('saveRow'), false); }
+    if (c && typeof c.use === 'function') {
+      Promise.resolve().then(function () { return c.use('downloads'); }).then(function (dl) {
+        if (!dl || typeof dl.save !== 'function') return;
+        saver = function (blob, name) { return dl.save({ filename: name, data: blob }); };
+        show();
+      }).catch(function () { /* 저장 기능이 없는 환경이면 단추를 숨긴 채 둔다 */ });
+    } else {
+      saver = function (blob, name) {
+        var url = URL.createObjectURL(blob), a = h('a', { href: url, download: name });
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+        return Promise.resolve();
+      };
+      show();
+    }
+  }
+  function saveImage() {
+    if (!saver || !sim || !photo || photo.detecting) return;
+    function say(text) {
+      var note = $('saveNote');
+      note.textContent = text;
+      clearTimeout(saveNoteTimer);
+      saveNoteTimer = setTimeout(function () { note.textContent = ''; }, 4000);
+    }
+    try {
+      var blob = canvasBlob(buildShareCanvas());
+      Promise.resolve(saver(blob, 'eye-size-preview.png')).then(function () { say('결과 카드를 저장했어요.'); }, function (err) {
+        say(err && err.code === 'declined' ? '저장을 취소했어요.' : '결과 카드를 저장하지 못했어요.');
+      });
+    } catch (e) { say('결과 카드를 만들지 못했어요.'); }
+  }
+
+  /* ── 실제 안경과 비교 ──────────────────────────────────────────────── */
+  /* 1번 칸의 안경 벗은 사진과, 같은 자리에서 안경을 쓰고 찍은 사진에서 눈동자 지름을 재서 실제로 얼마나 줄었는지 구한다.
+   * 눈동자 지름을 두 눈동자 사이 거리(PD)로 나눈 값끼리 비교한다. PD는 렌즈 중심이 눈동자 앞에 있으면 렌즈를 써도 그대로라서
+   * 두 사진의 크기·촬영 거리가 조금 달라도 상관없다. 렌즈 중심이 눈동자에서 o mm 어긋나면 잰 값이 약 2(1−M)o/PD 만큼 틀어진다. */
+  var REC_KEY = 'eyeMinifSim.records.v1';
+  var records = loadRecords();
+  function loadRecords() {
+    try { var t = window.localStorage.getItem(REC_KEY), a = t ? JSON.parse(t) : []; return Array.isArray(a) ? a.slice(-200) : []; }
+    catch (e) { return []; }
+  }
+  function saveRecords() { try { window.localStorage.setItem(REC_KEY, JSON.stringify(records)); } catch (e) { /* 저장을 못 해도 CSV로 받을 수 있다 */ } }
+  function setRealStatus(text, tone) {
+    var s = $('realStatus');
+    s.textContent = text;
+    if (tone) s.setAttribute('data-tone', tone); else s.removeAttribute('data-tone');
+  }
+  function clearReal() {
+    realToken++; real = null; lastMeasure = null;
+    setRealStatus('');
+    renderReal();
+  }
+  /* 1번 칸 사진이 비교 기준으로 쓸 수 있는 상태인지 */
+  function bareReady() { return !!(photo && photo.kind === 'user' && !photo.detecting && !photo.guess); }
+
+  async function handleRealFile(file) {
+    if (!file) return;
+    var token = ++realToken;
+    if (!bareReady()) {
+      setRealStatus(photo && photo.kind === 'user' && photo.detecting ? '1번 사진에서 얼굴을 찾는 중이에요. 끝난 뒤에 올려 주세요.' : '먼저 1번 사진 칸에 안경을 벗고 찍은 사진을 올려 주세요.', 'warn');
+      return;
+    }
+    real = null; lastMeasure = null; renderReal();
+    setRealStatus('얼굴 찾는 중…');
+    var bmp;
+    try { bmp = await decode(file); }
+    catch (e) { if (token === realToken) setRealStatus('이 파일은 열 수 없어요. JPG나 PNG 사진으로 올려 주세요.', 'warn'); return; }
+    function done() { if (bmp && bmp.close) bmp.close(); bmp = null; }
+    if (token !== realToken) { done(); return; }
+    var bw = bmp.naturalWidth || bmp.width, bh = bmp.naturalHeight || bmp.height;
+    if (!(bw > 0 && bh > 0)) { done(); setRealStatus('이 파일은 열 수 없어요. JPG나 PNG 사진으로 올려 주세요.', 'warn'); return; }
+    /* 1번 사진과 같은 방법으로 찾는다: 줄여서 찾고, 얼굴이 작게 찍혔으면 원본에서 얼굴 둘레를 다시 잘라 찾는다 */
+    var k = Math.min(1, MAX_SIDE / Math.max(bw, bh)), c = workingCanvas(bmp, 0, 0, bw, bh, k), geom = null, failed = false, map = { x: 0, y: 0, k: k };
+    try { geom = await FaceDetect.detect(c); } catch (e) { failed = true; }
+    if (token !== realToken) { done(); return; }
+    var plan = geom && closeUpPlan(geom, k, bw, bh);
+    if (plan) {
+      var c2 = workingCanvas(bmp, plan.x, plan.y, plan.w, plan.h, plan.k), g2 = null;
+      try { g2 = await FaceDetect.detect(c2); } catch (e) { /* 처음 찾은 결과를 쓴다 */ }
+      if (token !== realToken) { done(); return; }
+      if (g2) { c = c2; geom = g2; map = { x: plan.x, y: plan.y, k: plan.k }; }
+    }
+    var patches = geom ? eyePatches(bmp, geom, map) : null;
+    done();
+    if (!geom) {
+      setRealStatus(failed ? '얼굴 인식 엔진을 불러오지 못했어요(처음 한 번은 인터넷이 필요해요).' : '안경 쓴 사진에서 얼굴을 못 찾았어요. 정면에서 조금 더 가까이 찍어 보세요.', 'warn');
+      return;
+    }
+    if (!bareReady()) { setRealStatus('먼저 1번 사진 칸에 안경을 벗고 찍은 사진을 올려 주세요.', 'warn'); return; }
+    real = { canvas: c, geom: geom, patches: patches };
+    renderReal();
+  }
+
+  /* 눈마다 원본 해상도로 눈 둘레를 잘라 둔다. map: 작업 사진 좌표 → 원본 좌표(원본 = 작업 / k + (x, y)).
+   * 눈동자 반지름이 PATCH_R보다 크게 찍혔으면 그 크기로 줄인다(합성 사진 시험에서 반지름 25 px 이상이면 오차 0.1%p 미만). */
+  var PATCH_R = 100;
+  function eyePatches(src, geom, map) {
+    try {
+      var sw = src.naturalWidth || src.width, sh = src.naturalHeight || src.height, out = {};
+      ['L', 'R'].forEach(function (key) {
+        var e = geom.eyes[key], r0 = e.irisR / map.k, cx = e.pupil.x / map.k + map.x, cy = e.pupil.y / map.k + map.y;
+        var half = 2.3 * r0, x0 = Math.max(0, Math.floor(cx - half)), y0 = Math.max(0, Math.floor(cy - half));
+        var x1 = Math.min(sw, Math.ceil(cx + half)), y1 = Math.min(sh, Math.ceil(cy + half));
+        if (!(r0 > 1 && x1 - x0 > 4 && y1 - y0 > 4)) { out[key] = null; return; }
+        var s = Math.min(1, PATCH_R / r0), w = Math.max(2, Math.round((x1 - x0) * s)), hh = Math.max(2, Math.round((y1 - y0) * s));
+        var cv = document.createElement('canvas'); cv.width = w; cv.height = hh;
+        var ctx = cv.getContext('2d', { willReadFrequently: true });
+        ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(src, x0, y0, x1 - x0, y1 - y0, 0, 0, w, hh);
+        out[key] = { img: ctx.getImageData(0, 0, w, hh), x0: x0, y0: y0, sx: w / (x1 - x0), sy: hh / (y1 - y0), cx: cx, cy: cy, r0: r0 };
+      });
+      return out;
+    } catch (e) { return null; }
+  }
+  /* 두 눈의 홍채 테두리를 재서 원본 좌표로 돌려준다 */
+  function measureEyes(patches) {
+    var out = {};
+    ['L', 'R'].forEach(function (key) {
+      var p = patches && patches[key];
+      if (!p) { out[key] = { ok: false, r: NaN }; return; }
+      var sc = (p.sx + p.sy) / 2, f = IrisMeasure.limbus(p.img, (p.cx - p.x0) * p.sx, (p.cy - p.y0) * p.sy, p.r0 * sc);
+      out[key] = { ok: f.ok, x: f.ok ? p.x0 + f.x / p.sx : p.cx, y: f.ok ? p.y0 + f.y / p.sy : p.cy, r: f.r / sc };
+    });
+    return out;
+  }
+  function fitsOf(ph) {
+    if (!ph.fits) ph.fits = measureEyes(ph.patches || eyePatches(ph.canvas, ph.geom, { x: 0, y: 0, k: 1 }));
+    return ph.fits;
+  }
+  /* 눈동자 반지름을 두 눈동자 사이 거리로 나눈 값을 두 사진에서 비교한다(촬영 거리가 달라도 됨).
+   * 두 사진 모두에서 테두리를 잡은 눈만 쓰고, 예측도 그 눈의 값과 비교한다. */
+  function measureReal() {
+    var f1 = fitsOf(photo), f2 = fitsOf(real), out = { eyes: { L: NaN, R: NaN }, used: [], minif: NaN, pred: NaN, iris: NaN };
+    var pd1 = Math.hypot(f1.R.x - f1.L.x, f1.R.y - f1.L.y), pd2 = Math.hypot(f2.R.x - f2.L.x, f2.R.y - f2.L.y);
+    if (!(pd1 > 0 && pd2 > 0)) return out;
+    var accM = 0, accP = 0, minR = Infinity;
+    ['L', 'R'].forEach(function (key) {
+      if (!(f1[key].ok && f2[key].ok)) return;
+      var m = (f2[key].r / pd2) / (f1[key].r / pd1);
+      out.eyes[key] = 1 - m; out.used.push(key);
+      accM += 1 - m; accP += 1 - sim.eyes[key].mag.Mmean;
+      minR = Math.min(minR, f1[key].r, f2[key].r);
+    });
+    if (out.used.length) { out.minif = accM / out.used.length; out.pred = accP / out.used.length; out.iris = minR; }
+    return out;
+  }
+  /* 눈마다(본인 기준 오른쪽·왼쪽) 값 */
+  function byPersonEye(vals) { var o = {}; ['L', 'R'].forEach(function (key) { o[sim.eyes[key].rxKey] = vals[key]; }); return o; }   // 사진 속 왼쪽·오른쪽 → 본인 기준 오른눈·왼눈
+  /* 화면에는 줄어든 값이 −로 보이므로, 차이도 보이는 값끼리 뺀 값으로 쓴다(실제가 더 줄었으면 −) */
+  function fmtGap(measMinif, predMinif) {
+    var p = (predMinif - measMinif) * 100;
+    return (Math.abs(p) < 0.05 ? '0.0' : (p > 0 ? '+' : MINUS) + Math.abs(p).toFixed(1)) + '%p';
+  }
+
+  function renderReal() {
+    var has = !!(real && sim && bareReady());
+    setHidden($('realCompare'), !has);
+    renderRecords();
+    var m = has ? measureReal() : null, okNum = !!(m && m.used.length);
+    setHidden($('realResult'), !okNum); setHidden($('realActions'), !okNum);
+    lastMeasure = okNum ? m : null;
+    if (!has) return;
+    if ($('verify').open) drawReal();
+    if (!okNum) {
+      setRealStatus('두 사진에서 눈동자 테두리를 또렷하게 찾지 못했어요. 밝은 곳에서 정면을 보고, 렌즈에 빛이 비치지 않게 더 가까이 찍어 주세요.', 'warn');
+      return;
+    }
+    var me = byPersonEye(m.eyes), pe = byPersonEye({ L: 1 - sim.eyes.L.mag.Mmean, R: 1 - sim.eyes.R.mag.Mmean });
+    function eyeText(v) { return v === v ? fmtChange(v) : '못 잼'; }
+    $('realMeasured').textContent = fmtChange(m.minif);
+    $('realMeasuredSub').textContent = '오른쪽 ' + eyeText(me.R) + ' · 왼쪽 ' + eyeText(me.L);
+    $('realPredicted').textContent = fmtChange(m.pred);
+    $('realPredictedSub').textContent = tagText() + ' · 렌즈~눈 ' + mmText(vdNow()) + ' mm' + (state.vdAuto ? '(' + (vdEstimate() > 0 ? '자동 추정' : '기본값') + ')' : '');
+    var d = m.minif - m.pred;
+    $('realDiff').textContent = fmtGap(m.minif, m.pred);
+    $('realDiffSub').textContent = Math.abs(d) < 0.005 ? '거의 같아요' : (d > 0 ? '실제가 더 작아 보여요' : '실제가 덜 작아 보여요');
+
+    var warn = [];
+    if (m.used.length === 1) warn.push('한쪽 눈은 테두리를 못 찾아서 다른 쪽 눈만 썼어요.');
+    if (m.iris < 20) warn.push('눈동자가 작게 찍혔어요(반지름 약 ' + Math.round(m.iris) + ' px). 더 가까이 찍으면 정확해져요.');
+    if (m.used.length === 2 && Math.abs((me.R - pe.R) - (me.L - pe.L)) > 0.025) warn.push('두 눈에서 잰 값이 많이 달라요. 고개를 똑바로 하고 렌즈 중심이 눈동자 앞에 오게 다시 찍어 보세요.');
+    real.geom.warnings.forEach(function (w) { if (/옆으로/.test(w) && warn.indexOf(w) < 0) warn.push(w); });
+    setRealStatus(warn.join(' '), warn.length ? 'warn' : '');
+  }
+  function drawReal() {
+    if (!real || !sim || !bareReady() || !$('verify').open) return;
+    var crop = cropRect('eyes');
+    $('realCompare').style.setProperty('--ar', (crop.w / crop.h).toFixed(4));
+    drawPane($('cvRealBefore'), beforeCanvas, crop);
+    drawPane($('cvRealPred'), afterCanvas, crop);
+    drawAligned($('cvRealPhoto'), real.canvas, real.geom, photo.geom, crop);
+  }
+  /* 안경 쓴 사진을 1번 사진의 두 눈동자 위치에 맞춰(돌리고 키우고 옮겨서) 같은 범위로 그린다 */
+  function drawAligned(cv, src, gFrom, gTo, crop) {
+    var cssW = cv.parentNode.clientWidth || 320, dpr = clamp(window.devicePixelRatio || 1, 1, 2);
+    var w = Math.max(160, Math.round(Math.min(cssW * dpr, crop.w * 1.5))), hh = Math.max(2, Math.round(w * crop.h / crop.w));
+    if (cv.width !== w || cv.height !== hh) { cv.width = w; cv.height = hh; }
+    var ctx = cv.getContext('2d'), k = w / crop.w;
+    var a1 = gTo.eyes.L.pupil, b1 = gTo.eyes.R.pupil, a2 = gFrom.eyes.L.pupil, b2 = gFrom.eyes.R.pupil;
+    var sc = Math.hypot(b1.x - a1.x, b1.y - a1.y) / Math.hypot(b2.x - a2.x, b2.y - a2.y);
+    var th = Math.atan2(b1.y - a1.y, b1.x - a1.x) - Math.atan2(b2.y - a2.y, b2.x - a2.x);
+    var c = Math.cos(th) * sc, d = Math.sin(th) * sc;
+    var m1x = (a1.x + b1.x) / 2, m1y = (a1.y + b1.y) / 2, m2x = (a2.x + b2.x) / 2, m2y = (a2.y + b2.y) / 2;
+    var tx = m1x - (c * m2x - d * m2y), ty = m1y - (d * m2x + c * m2y);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#10142B'; ctx.fillRect(0, 0, w, hh);
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    ctx.setTransform(k * c, k * d, -k * d, k * c, k * (tx - crop.x), k * (ty - crop.y));
+    ctx.drawImage(src, 0, 0);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+  }
+
+  function addRecord() {
+    if (!lastMeasure || !sim) return;
+    var m = lastMeasure, me = byPersonEye(m.eyes), lens = Optics.lensByKey(state.lensKey);
+    var r = rxFor('R'), l = rxFor('L');
+    records.push({
+      t: new Date().toISOString(),
+      rx: sameRx() ? rxText(r) : 'R ' + rxText(r) + ' / L ' + rxText(l),
+      lens: lens.label, frame: sim.frame.name, vd: vdNow(), cam: Math.round(state.camDist / 10),
+      meas: +(m.minif * 100).toFixed(2), measR: me.R === me.R ? +(me.R * 100).toFixed(2) : null, measL: me.L === me.L ? +(me.L * 100).toFixed(2) : null,
+      pred: +(m.pred * 100).toFixed(2), iris: +m.iris.toFixed(1)
+    });
+    saveRecords(); renderRecords();
+    setRealStatus('기록에 넣었어요. 지금까지 ' + records.length + '개예요.');
+  }
+  function renderRecords() {
+    var box = $('records'), body = $('recRows');
+    setHidden(box, !records.length);
+    disarmClear();
+    body.textContent = '';
+    if (!records.length) return;
+    var sum = 0;
+    records.forEach(function (rec, i) {
+      var d = rec.meas - rec.pred;
+      sum += Math.abs(d);
+      body.appendChild(h('tr', {}, [
+        h('th', { scope: 'row', text: String(i + 1) }), h('td', { text: rec.rx }), h('td', { text: rec.lens }), h('td', { text: rec.vd + ' mm' }),
+        h('td', { text: fmtChange(rec.meas / 100) }), h('td', { text: fmtChange(rec.pred / 100) }), h('td', { text: fmtGap(rec.meas / 100, rec.pred / 100) })
+      ]));
+    });
+    $('recordsSummary').textContent = records.length + '개 · 평균 차이 ' + (sum / records.length).toFixed(1) + '%p';
+  }
+  function csvCell(v) { var t = String(v == null ? '' : v); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; }
+  function saveCsv() {
+    if (!records.length) return;
+    if (!saver) { setRealStatus('이 화면에서는 파일을 저장할 수 없어요. 아래 표를 옮겨 적어 주세요.', 'warn'); return; }
+    var head = ['번호', '시각', '도수', '렌즈', '안경테', '렌즈와 눈 사이(mm)', '보는 거리(cm)', '실측 축소율(%)', '실측 오른쪽(%)', '실측 왼쪽(%)', '예측 축소율(%)', '차이 실측-예측(%p)', '눈동자 반지름(px)'];
+    var rows = records.map(function (r, i) {
+      return [i + 1, r.t, r.rx.replace(/\u2212/g, '-'), r.lens, r.frame, r.vd, r.cam, r.meas, r.measR, r.measL, r.pred, +(r.meas - r.pred).toFixed(2), r.iris];
+    });
+    var text = '\ufeff' + [head].concat(rows).map(function (row) { return row.map(csvCell).join(','); }).join('\r\n') + '\r\n';
+    Promise.resolve(saver(new Blob([text], { type: 'text/csv' }), 'eye-minif-records.csv')).then(function () {
+      setRealStatus('기록을 CSV로 저장했어요.');
+    }, function (err) {
+      setRealStatus(err && err.code === 'declined' ? '저장을 취소했어요.' : 'CSV를 저장하지 못했어요.', err && err.code === 'declined' ? '' : 'warn');
+    });
+  }
+  /* 기록 지우기는 두 번 눌러야 지워진다(실수로 지우지 않게) */
+  function disarmClear() { if (clearArmed) { clearTimeout(clearArmed); clearArmed = null; } $('recClear').textContent = '기록 지우기'; }
+  function clearRecords() {
+    if (!clearArmed) {
+      $('recClear').textContent = '한 번 더 누르면 지워요';
+      clearArmed = setTimeout(disarmClear, 4000);
+      return;
+    }
+    records = []; saveRecords(); renderRecords();
+    setRealStatus('기록을 지웠어요.');
+  }
+  function calibFromReal() {
+    if (!lastMeasure) return;
+    $('calibMeasured').value = (lastMeasure.minif * 100).toFixed(1);
+    document.querySelector('.calib-box').open = true;
+    applyCalib();
+  }
+
+  /* ── 실측 보정 ─────────────────────────────────────────────────────── */
+  function calibText() {
+    var keys = Object.keys(state.calib);
+    if (!keys.length) return '';
+    return '보정 중: ' + keys.map(function (k) { var x = state.calib[k]; return Optics.lensByKey(k).label + ' ' + (x > 0 ? '+' : MINUS) + Math.abs(x).toFixed(1) + ' mm'; }).join(', ') + '.';
+  }
+  function applyCalib() {
+    var v = parseFloat($('calibMeasured').value), note = $('calibNote');
+    if (!isFinite(v) || v <= 0) { note.textContent = '실제로 잰 축소율을 0보다 큰 숫자로 넣어 주세요.'; note.setAttribute('data-tone', 'warn'); return; }
+    if (Math.abs(meanSE()) < 0.125) { note.textContent = '도수가 0이면 보정할 수 없어요. 실측한 렌즈의 도수를 먼저 넣어 주세요.'; note.setAttribute('data-tone', 'warn'); return; }
+    var x = Sim.solveShift(S(), photo.geom, v / 100);
+    if (x == null) {
+      note.textContent = '이 값은 렌즈 위치 조정만으로는 맞출 수 없어요. 지금 조건의 계산값은 ' + fmtPct(sim.summary.minif) + '예요. 도수와 렌즈~눈 거리를 먼저 확인해 주세요.';
+      note.setAttribute('data-tone', 'warn'); return;
+    }
+    x = Math.round(x * 100) / 100;
+    var before = fmtPct(sim.summary.minif);
+    if (x === 0) delete state.calib[state.lensKey]; else state.calib[state.lensKey] = x;
+    note.removeAttribute('data-tone');
+    note.textContent = Optics.lensByKey(state.lensKey).label + ' 렌즈의 위치를 ' + (x >= 0 ? '+' : MINUS) + Math.abs(x).toFixed(1) + ' mm 보정해서, 예측값을 ' + before + '에서 실측값 ' + v.toFixed(1) + '%로 맞췄어요. ' + calibText();
+    schedule();
+  }
+
+  /* ── 이벤트 연결 ───────────────────────────────────────────────────── */
+  function on(id, type, fn) { $(id).addEventListener(type, fn); }
+  function wire() {
+    on('modeSeg', 'click', function (e) {
+      var b = e.target.closest('button'); if (!b) return;
+      if (adjust) adjust = null;
+      state.view.mode = b.getAttribute('data-mode'); applyView(); schedule();
+      if (state.view.mode === 'blink' && !calmMotion()) startBlink();
+    });
+    on('zoomSeg', 'click', function (e) {
+      var b = e.target.closest('button'); if (!b) return;
+      if (adjust) adjust = null;
+      state.view.zoom = b.getAttribute('data-zoom'); applyView(); schedule();
+    });
+    on('optOutline', 'change', function (e) { state.view.outline = e.target.checked; applyView(); schedule(); });
+    on('sliderPos', 'input', function (e) { state.view.pos = +e.target.value; $('viewer').style.setProperty('--pos', state.view.pos + '%'); queueSave(); });
+    on('blinkBtn', 'click', function () { stopBlink(); toggleBlink(); });
+    on('blinkAuto', 'change', function (e) { if (e.target.checked) startBlink(); else stopBlink(); });
+    on('deep', 'toggle', function () { if ($('deep').open) renderDeep(); });
+
+    on('fileInput', 'change', function (e) { var f = e.target.files && e.target.files[0]; e.target.value = ''; handleFile(f); });
+    on('btnSample', 'click', useSample);
+    on('btnCam', 'click', startCamera);
+    on('btnShot', 'click', shootCamera);
+    on('btnCamOff', 'click', stopCamera);
+    on('btnAdjust', 'click', function () { if (adjust) exitAdjust(); else enterAdjust(); });
+    on('adjustIris', 'input', function (e) {
+      if (!adjust) return;
+      adjust.r = +e.target.value;
+      Array.prototype.forEach.call($('adjustLayer').querySelectorAll('.ring'), function (r) { r._place(); });
+    });
+    on('adjustDone', 'click', applyAdjust);
+    on('adjustCancel', 'click', exitAdjust);
+    on('optMirror', 'change', function (e) { state.mirrored = e.target.checked; schedule(); });
+
+    var card = $('viewerCard');
+    card.addEventListener('dragover', function (e) { e.preventDefault(); });
+    card.addEventListener('drop', function (e) {
+      e.preventDefault();
+      var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f && /^image\//.test(f.type)) handleFile(f);
+    });
+
+    on('rxQuick', 'input', function (e) {
+      state.rx.R.S = -quarter(+e.target.value);
+      if (state.linked) state.rx.L = clone(state.rx.R);
+      syncRx(); schedule();
+    });
+    on('rxPresets', 'click', function (e) {
+      var b = e.target.closest('button'); if (!b) return;
+      state.rx.R.S = -quarter(+b.getAttribute('data-s'));
+      if (state.linked) state.rx.L = clone(state.rx.R);
+      syncRx(); schedule();
+    });
+    on('cylQuick', 'change', function (e) { state.rx.R.C = parseFloat(e.target.value) || 0; afterRx('R'); });
+    on('axisQuick', 'change', function (e) { state.rx.R.axis = parseInt(e.target.value, 10) || 180; afterRx('R'); });
+    ['R', 'L'].forEach(function (k) {
+      on('rx' + k + 'S', 'change', function (e) { state.rx[k].S = parseFloat(e.target.value) || 0; afterRx(k); });
+      on('rx' + k + 'C', 'change', function (e) { state.rx[k].C = parseFloat(e.target.value) || 0; afterRx(k); });
+      on('rx' + k + 'A', 'change', function (e) { state.rx[k].axis = parseInt(e.target.value, 10) || 180; afterRx(k); });
+    });
+    function afterRx(k) {
+      if (state.linked && k === 'R') state.rx.L = clone(state.rx.R);
+      syncRx(); schedule();
+    }
+    on('rxLinked', 'change', function (e) {
+      state.linked = e.target.checked;
+      state.rx.L = clone(state.rx.R);
+      syncRx(); schedule();
+    });
+
+    on('lensSeg', 'click', function (e) { var b = e.target.closest('button'); if (b) pickLens(b.getAttribute('data-key')); });
+    on('lensRows', 'click', function (e) { var tr = e.target.closest('tr'); if (tr) pickLens(tr.getAttribute('data-key')); });
+    function pickLens(key) {
+      state.lensKey = key;
+      Array.prototype.forEach.call($('lensSeg').children, function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-key') === key)); });
+      schedule();
+    }
+
+    on('frameGrid', 'click', function (e) {
+      var b = e.target.closest('button'); if (!b) return;
+      state.frameId = b.getAttribute('data-id');
+      var f = Frames.byId(state.frameId);
+      if (f.colors.indexOf(state.frameColor) < 0) state.frameColor = f.colors[0];
+      buildSwatches(); drawThumbs(); schedule();
+    });
+    on('colorRow', 'click', function (e) {
+      var b = e.target.closest('button'); if (!b) return;
+      state.frameColor = b.getAttribute('data-color');
+      buildSwatches(); drawThumbs(); schedule();
+      var again = $('colorRow').querySelector('[data-color="' + state.frameColor + '"]'); if (again) again.focus();
+    });
+    on('frameSize', 'input', function (e) { state.frameScale = +e.target.value; schedule(); });
+    on('vd', 'input', function (e) { state.vd = +e.target.value; state.vdAuto = false; $('vdAuto').checked = false; schedule(); });   // 막대를 움직이면 직접 넣은 값으로
+    on('vdAuto', 'change', function (e) {
+      if (!e.target.checked) state.vd = vdNow();                 // 자동을 끄면 지금 보이는 값에서 시작한다
+      state.vdAuto = e.target.checked;
+      schedule();
+    });
+    on('frameDy', 'input', function (e) { state.frameDy = +e.target.value; schedule(); });
+    on('camDist', 'input', function (e) { state.camDist = +e.target.value * 10; schedule(); });
+    on('pdModeIris', 'change', function () { state.pdMode = 'iris'; schedule(); });
+    on('pdModePd', 'change', function () { state.pdMode = 'pd'; schedule(); });
+    on('pdMm', 'input', function (e) {
+      var v = parseFloat(e.target.value);
+      if (!isFinite(v) || v < 48 || v > 78) return;
+      state.pdMm = v;
+      if (state.pdMode !== 'pd') { state.pdMode = 'pd'; $('pdModePd').checked = true; }
+      schedule();
+    });
+    on('optDepth', 'change', function (e) { state.opts.depth = e.target.checked; schedule(); });
+    on('optEdge', 'change', function (e) { state.opts.edgeBand = e.target.checked; schedule(); });
+    on('optBeforeFrame', 'change', function (e) { state.opts.beforeFrame = e.target.checked; schedule(); });
+    Array.prototype.forEach.call(document.querySelectorAll('input[name="bevel"]'), function (r) {
+      r.addEventListener('change', function () { if (r.checked) { state.opts.bevel = BEVELS[+r.value] || 0; schedule(); } });
+    });
+    on('btnReset', 'click', function () {
+      var keep = state.view;
+      state = clone(DEFAULTS);
+      state.view = { mode: keep.mode, zoom: keep.zoom, outline: false, pos: 50 };
+      $('calibNote').textContent = ''; $('calibMeasured').value = '';
+      syncUI(); schedule();
+    });
+
+    on('calibApply', 'click', applyCalib);
+    on('realInput', 'change', function (e) { var f = e.target.files && e.target.files[0]; e.target.value = ''; handleRealFile(f); });
+    on('verify', 'toggle', function () { if ($('verify').open) drawReal(); });
+    on('realAdd', 'click', addRecord);
+    on('realCalib', 'click', calibFromReal);
+    on('recCsv', 'click', saveCsv);
+    on('recClear', 'click', clearRecords);
+    on('calibReset', 'click', function () {
+      state.calib = {};
+      $('calibNote').removeAttribute('data-tone');
+      $('calibNote').textContent = '보정을 모두 지웠어요.';
+      schedule();
+    });
+    on('btnSave', 'click', saveImage);
+
+    if (window.ResizeObserver) {
+      var ro = new ResizeObserver(function () {
+        if (!photo) return;
+        paint(); updateSticky();
+        if (sim && !photo.detecting) renderChart(false);
+        drawReal();
+      });
+      ro.observe($('viewer')); ro.observe($('chartBox')); ro.observe($('realCompare'));
+      /* 사진 칸·보기 방식 줄·자세한 수치의 높이가 바뀌면(문구 줄 수, 저장 단추 등) 화면 위에 붙일지를 다시 정한다 */
+      var roStage = new ResizeObserver(updateSticky);
+      Array.prototype.forEach.call($('viewerCard').parentNode.children, function (el) { roStage.observe(el); });
+    }
+    window.addEventListener('resize', function () { if (photo) { paint(); updateSticky(); } });
+    document.addEventListener('input', function (e) { var t = e.target; if (t && t.type === 'range' && !t.classList.contains('slider-input')) paintRange(t); });
+    var stuckQueued = false;
+    window.addEventListener('scroll', function () {
+      if (stuckQueued) return;
+      stuckQueued = true;
+      window.requestAnimationFrame(function () { stuckQueued = false; updateStuck(); });
+    }, { passive: true });
+  }
+
+  /* ── 시작 ──────────────────────────────────────────────────────────── */
+  function start(saved) {
+    state = sanitize(saved && saved.rx ? saved : loadLocal());
+    if (!state.view.zoom) state.view.zoom = narrow() ? 'eyes' : 'face';
+    buildControls();
+    wire();
+    syncUI();
+    $('calibNote').textContent = calibText();
+    useSample();
+    if (camSupported()) {
+      camButton(true);
+      var asked = 0;
+      try { asked = +window.localStorage.getItem(CAM_ASK_KEY) || 0; } catch (e) { /* 없어도 동작한다 */ }
+      camFlag(false);
+      if (asked && Date.now() - asked < 120000) {               // 방금 허용을 물은 뒤 화면이 새로 열렸다
+        camAsked = true;
+        setStatus('카메라를 허용했다면 \'카메라 켜기\'를 한 번 더 눌러 주세요.');
+      }
+      camCheck();
+    }
+    initSave();
+    warmFonts();
+    var hot = window.claude && window.claude.hot;
+    if (hot && typeof hot.snapshot === 'function') hot.snapshot(exportState);
+  }
+
+  var hot0 = window.claude && window.claude.hot;
+  if (hot0 && typeof hot0.ready === 'function') hot0.ready(start);
+  else start((hot0 && hot0.data) || {});
+})();
