@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>안구 축소율 시뮬레이터</title>
+<meta name="claude:search" content="안경 도수와 렌즈, 안경테를 고르면 안경을 썼을 때 눈이 얼마나 작아 보이는지 쓰기 전후 모습으로 비교하는 시뮬레이터입니다. 카메라를 켜면 필터처럼 내 얼굴에 안경과 눈 축소가 실시간으로 입혀지고, 얼굴 사진을 올리거나 예시 얼굴로도 볼 수 있습니다. 근시·난시 도수를 바꿔 보며 눈 축소율과 렌즈 두께, 무게를 확인합니다. 10대와 20대가 휴대폰으로 쓰기 좋게 간단히 만든 화면으로, 파란 머리띠 아래 포토부스 인화지처럼 생긴 비교 사진과 스티커 모양 결과 숫자, 그리고 사진·도수·렌즈·안경테를 고르는 칸 네 개만 보입니다. 세부 조정과 자세한 수치, 눈이 덜 작아 보이는 방법, 굴절률 비교표, 도수별 그래프, 계산 근거는 접혀 있어 눌러서 펼칩니다. 맨 아래 '실제 안경과 비교하기'에 안경 쓴 사진을 올리면 눈동자가 실제로 얼마나 줄었는지 재서 예측값과 나란히 보여 주고, 잰 기록을 CSV로 저장합니다. 안경 가상 착용, 렌즈 두께 계산기, 근시 안경 눈 작아짐 미리보기라고도 부를 수 있습니다.">
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bagel+Fat+One&family=Gothic+A1:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<header class="top">
+  <div class="top-in">
+    <p class="brand">
+      <svg class="mark" viewBox="-2.6 -2.6 5.2 5.2" aria-hidden="true"><path d="M1.936 0.5A2 2 0 1 1 1.936 -0.5" fill="none" stroke="currentColor" stroke-width="1"/></svg>
+      안구 축소율 시뮬레이터
+    </p>
+    <h1><span>안경 쓰면 내 눈,</span> <span>얼마나 작아 보일까?</span></h1>
+    <!-- 시력검사표의 고리(란돌트 고리)가 점점 작아지는 장식 -->
+    <svg class="rings" viewBox="0 0 150 40" aria-hidden="true">
+      <g fill="none" stroke="currentColor" stroke-width="1">
+        <path transform="translate(20 20) scale(7.2)" d="M1.936 0.5A2 2 0 1 1 1.936 -0.5"/>
+        <path transform="translate(59 20) rotate(90) scale(5.6)" d="M1.936 0.5A2 2 0 1 1 1.936 -0.5"/>
+        <path transform="translate(90 20) rotate(180) scale(4.3)" d="M1.936 0.5A2 2 0 1 1 1.936 -0.5"/>
+        <path transform="translate(114.5 20) rotate(270) scale(3.3)" d="M1.936 0.5A2 2 0 1 1 1.936 -0.5"/>
+        <path class="last" transform="translate(134 20) rotate(90) scale(2.5)" d="M1.936 0.5A2 2 0 1 1 1.936 -0.5"/>
+      </g>
+    </svg>
+  </div>
+</header>
+
+<div class="wrap">
+  <main class="layout">
+   <div class="bench">
+
+    <!-- 비교 사진 -->
+    <section class="stage" aria-label="안경 쓰기 전후 비교">
+      <div class="print" id="viewerCard">
+        <div class="viewer" id="viewer" data-mode="side" data-zoom="face" data-show="after">
+          <figure class="pane pane-before" id="paneBefore">
+            <canvas id="cvBefore" aria-label="안경 쓰기 전 모습"></canvas>
+            <figcaption class="tag">쓰기 전</figcaption>
+            <svg class="adjust-layer" id="adjustLayer" hidden aria-label="눈동자 위치 맞추기"></svg>
+          </figure>
+          <figure class="pane pane-after" id="paneAfter">
+            <canvas id="cvAfter" aria-label="안경 쓴 후 모습"></canvas>
+            <figcaption class="tag tag-after">쓴 후</figcaption>
+          </figure>
+          <div class="divider" id="divider" aria-hidden="true"><span class="grip"></span></div>
+          <input type="range" class="slider-input" id="sliderPos" min="0" max="100" value="50" step="0.5" aria-label="쓰기 전후 경계 위치">
+          <span class="sample-chip" id="sampleChip">예시 얼굴</span>
+          <span class="live-chip" id="liveChip" hidden><i aria-hidden="true"></i>실시간</span>
+          <span class="busy-chip" id="busyChip" hidden>얼굴을 찾는 중…</span>
+        </div>
+
+        <div class="verdict" id="verdict" data-level="">
+          <p class="sticker" id="heroValue">−0.0%</p>
+          <p class="verdict-line" id="heroPill" data-level="0"><span id="heroPillText"></span><small id="heroPillMm"></small><span class="size-meter" aria-hidden="true" title="쓰기 전 눈동자 크기(막대 전체)와 쓴 후 크기(진한 부분)"><i id="sizeAfter"></i></span></p>
+          <div class="save-row" id="saveRow" hidden>
+            <button type="button" class="btn btn-ink btn-save" id="btnSave" aria-label="결과 카드 저장" title="결과 카드 저장">
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v9.5M6 9l4 4 4-4M4 16.5h12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>저장</span>
+            </button>
+          </div>
+          <p class="hero-note" id="heroNote"></p>
+          <p class="hero-note save-note" id="saveNote" role="status"></p>
+        </div>
+
+        <p class="fine legend" id="outlineLegend" hidden><i class="lg lg-before"></i>쓰기 전 눈 윤곽 <i class="lg lg-after"></i>쓴 후 눈 윤곽</p>
+
+        <div class="blink-bar" id="blinkBar" hidden>
+          <button type="button" class="btn" id="blinkBtn">쓰기 전 보기</button>
+          <label class="check"><input type="checkbox" id="blinkAuto"> 자동</label>
+        </div>
+
+        <div class="adjust-bar" id="adjustBar" hidden>
+          <p>동그라미 두 개를 끌어서 양쪽 눈동자(갈색 부분)에 딱 맞게 겹쳐 주세요.</p>
+          <label for="adjustIris">동그라미 크기</label>
+          <input type="range" id="adjustIris" min="4" max="120" step="0.5" value="30">
+          <div class="row">
+            <button type="button" class="btn btn-primary" id="adjustDone">이 위치로 적용</button>
+            <button type="button" class="btn" id="adjustCancel">취소</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="viewbar">
+        <div class="seg" role="group" aria-label="비교 방식" id="modeSeg">
+          <button type="button" data-mode="side" aria-pressed="true">나란히</button>
+          <button type="button" data-mode="slider" aria-pressed="false">밀어 보기</button>
+          <button type="button" data-mode="blink" aria-pressed="false">번갈아</button>
+        </div>
+        <div class="seg" role="group" aria-label="보는 범위" id="zoomSeg">
+          <button type="button" data-zoom="face" aria-pressed="true">얼굴</button>
+          <button type="button" data-zoom="eyes" aria-pressed="false">눈만</button>
+        </div>
+      </div>
+
+    </section>
+
+    <!-- 고르는 칸 -->
+    <aside class="controls" aria-label="고르기">
+
+      <section class="card step">
+        <div class="step-head">
+          <h2><b>1</b>사진</h2>
+          <div class="head-right">
+            <p class="now" id="photoNow" role="status"></p>
+            <button type="button" class="btn btn-quiet btn-link" id="btnAdjust" hidden>눈 위치 맞추기</button>
+          </div>
+        </div>
+        <div class="row row-pick" id="photoRow">
+          <button type="button" class="btn btn-primary" id="btnCam" hidden>카메라 켜기</button>
+          <input type="file" id="fileInput" class="visually-hidden" accept="image/*">
+          <label class="btn btn-primary" for="fileInput" id="btnUpload">사진 올리기</label>
+          <button type="button" class="btn" id="btnSample">예시 얼굴</button>
+        </div>
+        <div class="row" id="camRow" hidden>
+          <button type="button" class="btn btn-primary" id="btnShot">이 장면 찍기</button>
+          <button type="button" class="btn" id="btnCamOff">카메라 끄기</button>
+        </div>
+        <p class="status" id="photoStatus" role="status"></p>
+        <p class="fine">안경 벗고 정면으로 · 사진·영상은 내 기기에서만 써요</p>
+      </section>
+
+      <section class="card step">
+        <div class="step-head">
+          <h2><b>2</b>도수</h2>
+          <output class="now now-big" id="rxQuickOut" for="rxQuick">−4.00 D</output>
+        </div>
+        <div class="quick" id="quickBox">
+          <input type="range" id="rxQuick" min="0" max="12" step="0.25" value="4" aria-label="근시 도수">
+          <div class="presets" id="rxPresets" role="group" aria-label="도수 빠르게 고르기">
+            <button type="button" data-s="2" aria-pressed="false"><b>−2</b><span>가벼운 편</span></button>
+            <button type="button" data-s="4" aria-pressed="false"><b>−4</b><span>중간</span></button>
+            <button type="button" data-s="6" aria-pressed="false"><b>−6</b><span>높은 편</span></button>
+            <button type="button" data-s="8" aria-pressed="false"><b>−8</b><span>아주 높음</span></button>
+          </div>
+        </div>
+        <div class="cyl-row" id="cylRow">
+          <div class="cyl-picks" id="cylPicks">
+            <label class="pick">난시<select id="cylQuick" aria-label="난시 도수"></select></label>
+            <label class="pick">난시 축<select id="axisQuick" aria-label="난시 축"></select></label>
+          </div>
+          <svg class="dial" id="axisDial" viewBox="0 0 120 70" role="img" aria-label="난시 축 방향" hidden></svg>
+        </div>
+        <details class="sub" id="rxMore">
+          <summary>양쪽 눈 도수 따로 넣기</summary>
+          <table class="rx">
+            <thead>
+              <tr><th></th><th scope="col">근시<small>SPH</small></th><th scope="col">난시<small>CYL</small></th><th scope="col">난시 축<small>AXIS</small></th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row"><b>R</b>오른쪽</th>
+                <td><select id="rxRS" aria-label="오른쪽 눈 근시 도수"></select></td>
+                <td><select id="rxRC" aria-label="오른쪽 눈 난시 도수"></select></td>
+                <td><select id="rxRA" aria-label="오른쪽 눈 난시 축"></select></td>
+              </tr>
+              <tr>
+                <th scope="row"><b>L</b>왼쪽</th>
+                <td><select id="rxLS" aria-label="왼쪽 눈 근시 도수"></select></td>
+                <td><select id="rxLC" aria-label="왼쪽 눈 난시 도수"></select></td>
+                <td><select id="rxLA" aria-label="왼쪽 눈 난시 축"></select></td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="row row-sub">
+            <div>
+              <label class="check"><input type="checkbox" id="rxLinked" checked> 양쪽 눈 같게</label>
+              <label class="check"><input type="checkbox" id="optMirror"> 좌우가 뒤집힌 셀카예요</label>
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <section class="card step">
+        <div class="step-head">
+          <h2><b>3</b>렌즈</h2>
+          <p class="now" id="lensNow"></p>
+        </div>
+        <div class="seg seg-wide" role="group" aria-label="렌즈 굴절률" id="lensSeg"></div>
+      </section>
+
+      <section class="card step">
+        <div class="step-head">
+          <h2><b>4</b>안경테</h2>
+          <p class="now" id="frameNow"></p>
+        </div>
+        <div class="frame-grid" id="frameGrid" role="group" aria-label="안경테 모양"></div>
+        <div class="swatches" id="colorRow" role="group" aria-label="안경테 색상"></div>
+      </section>
+
+      <details class="card more">
+        <summary>세부 조정</summary>
+        <div class="field">
+          <div class="field-head"><label for="frameSize">테 크기 <small>렌즈 가로</small></label><output id="frameSizeOut" for="frameSize"></output></div>
+          <input type="range" id="frameSize" min="0.86" max="1.16" step="0.01" value="1">
+          <p class="fine" id="frameNote"></p>
+        </div>
+        <div class="field">
+          <div class="field-head"><label for="vd">렌즈와 눈 사이 거리 <small>정점거리</small></label><output id="vdOut" for="vd"></output></div>
+          <input type="range" id="vd" min="6" max="18" step="0.5" value="12">
+          <label class="check"><input type="checkbox" id="vdAuto" checked> 사진을 보고 자동으로 정하기</label>
+          <p class="fine" id="vdNote"></p>
+        </div>
+        <div class="field">
+          <div class="field-head"><label for="frameDy">안경 높이</label><output id="frameDyOut" for="frameDy"></output></div>
+          <input type="range" id="frameDy" min="-6" max="6" step="0.5" value="0">
+        </div>
+        <div class="field">
+          <div class="field-head"><label for="camDist">보는 거리 <small>상대와 떨어진 거리</small></label><output id="camDistOut" for="camDist"></output></div>
+          <input type="range" id="camDist" min="50" max="500" step="10" value="100">
+          <p class="fine">기본 1 m. 멀리서 볼수록 눈이 아주 조금 더 작아 보여요.</p>
+        </div>
+        <fieldset class="field">
+          <legend>크기 기준</legend>
+          <label class="check"><input type="radio" name="pdMode" id="pdModeIris" value="iris" checked> 눈동자(홍채) 지름 11.7 mm 기준 <small id="pdAuto"></small></label>
+          <label class="check"><input type="radio" name="pdMode" id="pdModePd" value="pd"> 내 동공간거리(PD) 입력
+            <input type="number" id="pdMm" min="48" max="78" step="0.5" value="63" inputmode="decimal" aria-label="동공간거리 mm"> mm</label>
+        </fieldset>
+        <fieldset class="field">
+          <legend>렌즈를 테에 끼우는 위치 <small>산각 위치</small></legend>
+          <label class="check"><input type="radio" name="bevel" value="0"> 렌즈 앞면을 테 앞에 맞춤</label>
+          <label class="check"><input type="radio" name="bevel" value="1" checked> 가장자리 두께의 앞에서 1/3 지점 <small>기본값</small></label>
+          <label class="check"><input type="radio" name="bevel" value="2"> 가장자리 두께의 한가운데</label>
+          <p class="fine">뒤쪽에 물릴수록 렌즈가 눈에서 멀어져요. 굴절률별 축소율 차이가 여기서 생겨요.</p>
+        </fieldset>
+        <fieldset class="field">
+          <legend>그리기 옵션</legend>
+          <label class="check"><input type="checkbox" id="optOutline"> 눈 윤곽선 겹쳐 보기</label>
+          <label class="check"><input type="checkbox" id="optDepth" checked> 얼굴 굴곡 반영 <small>눈꼬리처럼 깊은 곳은 더 줄어듦</small></label>
+          <label class="check"><input type="checkbox" id="optEdge" checked> 렌즈 가장자리 두께 표현</label>
+          <label class="check"><input type="checkbox" id="optBeforeFrame"> 쓰기 전에도 같은 테(도수 없는 렌즈) 씌우기</label>
+        </fieldset>
+        <div class="row reset-row">
+          <button type="button" class="btn btn-quiet" id="btnReset">설정을 처음 값으로</button>
+        </div>
+      </details>
+    </aside>
+   </div>
+
+    <!-- 자세히 보기: 처음에는 접혀 있다 -->
+    <details class="deep" id="deep">
+    <summary><span>자세히 보기</span><small>수치 · 덜 작아 보이는 법 · 렌즈 비교 · 계산 근거</small></summary>
+    <div class="deep-body">
+
+    <div class="results" id="results">
+      <h2>자세한 수치</h2>
+      <div class="tile">
+        <p class="tile-label">눈동자 크기</p>
+        <p class="tile-value" id="tileIris">-</p>
+        <p class="tile-sub" id="tileIrisSub"></p>
+      </div>
+      <div class="tile">
+        <p class="tile-label">눈 가로 길이</p>
+        <p class="tile-value" id="tileFissure">-</p>
+        <p class="tile-sub" id="tileFissureSub"></p>
+      </div>
+      <div class="tile">
+        <p class="tile-label">렌즈 가장자리 두께</p>
+        <p class="tile-value" id="tileEdge">-</p>
+        <p class="tile-sub" id="tileEdgeSub"></p>
+      </div>
+      <div class="tile">
+        <p class="tile-label">렌즈 무게</p>
+        <p class="tile-value" id="tileMass">-</p>
+        <p class="tile-sub" id="tileMassSub"></p>
+      </div>
+    </div>
+
+    <!-- 덜 작아 보이는 방법 -->
+    <section class="tipsec" aria-labelledby="tipsTitle">
+      <h2 id="tipsTitle">눈이 덜 작아 보이게 하려면</h2>
+      <ul class="tips" id="tipsList"></ul>
+    </section>
+
+    <!-- 더 알아보기 -->
+    <section class="analysis" aria-label="더 알아보기">
+
+      <article class="card">
+        <h2>렌즈를 얇게 하면 뭐가 달라질까</h2>
+        <p class="lead" id="lensLead"></p>
+        <p class="status" id="lensSummary"></p>
+        <div class="table-scroll">
+          <table class="lens-table" id="lensTable">
+            <thead>
+              <tr>
+                <th scope="col">굴절률</th>
+                <th scope="col">단면 <small>같은 축척 · 코 쪽 ← → 귀 쪽</small></th>
+                <th scope="col" class="num">가장자리 두께</th>
+                <th scope="col" class="num">무게 <small>두 알</small></th>
+                <th scope="col" class="num">눈 축소율</th>
+                <th scope="col" class="num">아베수 <small>클수록 색 번짐 적음</small></th>
+              </tr>
+            </thead>
+            <tbody id="lensRows"></tbody>
+          </table>
+        </div>
+        <details class="table-view">
+          <summary>표 읽는 법과 주의할 점</summary>
+          <p class="fine" id="lensFoot"></p>
+        </details>
+      </article>
+
+      <article class="card chart-card">
+        <div>
+          <h2>도수가 높을수록 얼마나 작아 보일까</h2>
+          <p class="lead" id="chartLead"></p>
+        </div>
+        <div>
+          <figure class="chart" id="chartBox"></figure>
+          <details class="table-view">
+            <summary>표로 보기</summary>
+            <div class="table-scroll" id="chartTable"></div>
+          </details>
+        </div>
+      </article>
+
+      <article class="card basis-card">
+        <h2>이 숫자, 어떻게 계산했을까</h2>
+        <div class="basis">
+          <div>
+            <h3>어떻게 계산하나</h3>
+            <p>안경을 쓴 사람의 눈은, 보는 사람 입장에서 렌즈 뒤에 놓인 물체예요. 오목렌즈는 그 물체를 더 작게, 렌즈 쪽으로 당겨서 보여 줘요.</p>
+            <p class="formula">M = 1 ÷ (1 − d × F)</p>
+            <p class="fine">M 겉보기 배율 · d 렌즈에서 눈동자까지 거리(m) · F 렌즈 도수(D, 근시는 음수)</p>
+            <ul class="live" id="basisLive"></ul>
+          </div>
+          <div>
+            <h3>검증</h3>
+            <ul class="plain" id="basisCheck">
+              <li>근축 공식과 정밀 광선추적(스넬 법칙)을 600개 조합에서 비교했고, 가장 큰 차이가 0.0000007%였어요.</li>
+              <li>다른 방법(광선 전달 행렬, 반대 방향 광선추적)으로 따로 짠 계산과 5,400개 조합에서 소수점 14자리까지 같았어요.</li>
+              <li>가장자리 두께는 ZEISS ClearView 완제품 렌즈 사양서의 122개 행(1.60·1.67·1.74, 지름 65~75 mm)과 비교했고, 가장 큰 차이가 3.1%(두께로는 0.2 mm 이내)였어요. 비구면 효과는 사양서의 두께에서 구한 보정항(반지름의 네제곱에 비례)으로 넣었어요.</li>
+              <li>실제 사람이 렌즈를 쓴 사진과는 아직 대조하지 않았어요. 맨 아래 '실제 안경과 비교하기'에서 잴 수 있어요.</li>
+            </ul>
+          </div>
+          <div>
+            <h3>가정과 한계</h3>
+            <ul class="plain">
+              <li>눈동자(홍채)는 각막 꼭짓점에서 3 mm 뒤에 있다고 봤어요.</li>
+              <li>사진 속 길이는 홍채 가로 지름이 11.7 mm라는 평균값으로 환산해요. 사람마다 ±0.5 mm쯤 달라요.</li>
+              <li>렌즈와 눈 사이 거리는 처음에 얼굴 모양에서 어림해요. 코허리가 눈보다 앞으로 나온 정도를 읽어서, 표준 얼굴이면 12 mm, 그보다 1 mm 더 나올 때마다 0.5 mm씩 더해 9~15 mm 사이에서 1 mm 단위로 정해요. 실제로 잰 값과 맞춰 본 적은 아직 없는 어림값이에요. 1 mm 다르면 축소율이 −4 D에서 0.35%p, −8 D에서 0.6%p 달라지니, 잰 값이 있으면 '세부 조정'에서 직접 넣어 주세요.</li>
+              <li>보는 거리는 기본 1 m이고 '세부 조정'에서 50 cm~5 m로 바꿀 수 있어요. 이 범위에서 축소율 차이는 −4 D에서 0.2%p, −8 D에서 0.3%p예요.</li>
+              <li>렌즈 광학 중심은 눈동자 앞에 온다고 봤어요. 광선추적으로 따져 보면 3 mm 어긋나도 눈 크기는 거의 그대로이고(0.1%p 미만), 눈 위치만 −4 D에서 0.17 mm, −8 D에서 0.32 mm 옮겨 보여요.</li>
+              <li>안경테가 기울어진 각도(전경각, 안면각)는 넣지 않았어요. 광선추적으로는 10° 기울 때 −4 D에서 0.1~0.3%p, −8 D에서 0.2~0.5%p 더 작아 보여요.</li>
+              <li>렌즈 안쪽 전체를 가운데와 같은 비율로 줄여 그려요. 실제로는 가장자리로 갈수록 조금 덜 줄어서, 광학 중심에서 20 mm 떨어진 곳이 0.1~0.3 mm 바깥쪽에 보여요. 그중 비구면 설계 때문에 생기는 몫은 0.05~0.08 mm예요.</li>
+              <li>1.60, 1.67, 1.74의 전면 곡률·중심 두께·가장자리 두께는 ZEISS ClearView 공개 사양서를 따랐어요(전면 곡률은 1 D 구간 평균). 다른 회사 렌즈는 조금 달라요.</li>
+              <li>1.56과 유리 1.80은 공개 사양서를 찾지 못해 흔한 값으로 둔 추정치예요. 1.56의 중심 두께 1.3 mm는 국내 주문 렌즈를 잰 논문 값(1.0~1.6 mm) 안에 있어요. 유리 1.80은 굴절률·비중만 Corning 자료를 따랐고 중심 두께 1.0 mm는 근거 자료가 없어요. 실물 샘플 값이 있으면 바꿔야 해요.</li>
+              <li>굴절률에 따른 렌즈 위치 차이는 렌즈 가장자리의 앞에서 1/3 지점이 테에 물린다고 보고 구했어요. '세부 조정'에서 바꿀 수 있어요.</li>
+              <li>얼굴 굴곡은 얼굴 인식의 깊이 추정값이나 평균 얼굴 모형이라 대략적이에요.</li>
+              <li>원시(볼록렌즈), 누진·기능성 렌즈, 프리즘, 렌즈 반사·코팅·색은 다루지 않아요.</li>
+            </ul>
+          </div>
+          <div>
+            <h3>참고한 자료</h3>
+            <ul class="plain refs">
+              <li><a href="https://www.zeiss.com/content/dam/vis-b2b/usa/downloads/pdfs/clearview-lensspec.pdf" target="_blank" rel="noopener noreferrer">ZEISS ClearView 완제품 단초점 렌즈 사양서</a> <span>전면 곡률, 중심 두께, 가장자리 두께, 비중, 아베수</span></li>
+              <li><a href="https://jp.mitsuichemicals.com/en/special/mr/lineup/" target="_blank" rel="noopener noreferrer">미쓰이화학 MR 소재 라인업</a> <span>1.60·1.67·1.74 소재의 아베수</span></li>
+              <li><a href="https://www.corning.com/content/dam/corning/media/worldwide/csm/documents/1.8_35_White.pdf" target="_blank" rel="noopener noreferrer">Corning 1.8/35 유리 자료</a> <span>유리 1.8의 굴절률, 아베수, 비중</span></li>
+              <li><a href="https://koreascience.kr/article/JAKO200917760771166.pdf" target="_blank" rel="noopener noreferrer">주문형 렌즈의 규격 비교 연구</a> <span>한국안광학회지 14(1), 2009. 국내 주문 렌즈의 중심 두께 실측값</span></li>
+              <li><a href="https://developers.google.com/edge/mediapipe/solutions/vision/face_landmarker" target="_blank" rel="noopener noreferrer">MediaPipe Face Landmarker</a> <span>얼굴·홍채 기준점 인식, 표준 얼굴 모형 (Google, Apache License 2.0)</span></li>
+            </ul>
+          </div>
+        </div>
+
+      </article>
+    </section>
+    </div>
+    </details>
+
+    <!-- 실제 안경과 비교하기: 안경 쓴 사진에서 눈동자가 실제로 얼마나 줄었는지 재서 예측과 맞춰 본다. 처음에는 접혀 있다 -->
+    <details class="deep verify" id="verify">
+    <summary><span>실제 안경과 비교하기</span><small>안경 쓴 사진으로 예측이 맞는지 재 보기</small></summary>
+    <div class="deep-body">
+      <section class="card verify-card" aria-labelledby="verifyTitle">
+        <h2 id="verifyTitle">예측이 실제와 맞을까</h2>
+        <ol class="steps-list">
+          <li>1번 칸에 <b>안경을 벗고</b> 찍은 정면 사진을 올려요.</li>
+          <li>도수·렌즈·안경테를 실제 안경과 같게 맞추고, 세부 조정에서 렌즈와 눈 사이 거리(잰 값)와 보는 거리(사진 찍은 거리)를 넣어요.</li>
+          <li>같은 자리, 같은 거리에서 <b>안경을 쓰고</b> 찍은 사진을 올려요.</li>
+        </ol>
+        <div class="row">
+          <input type="file" id="realInput" class="visually-hidden" accept="image/*">
+          <label class="btn btn-primary" for="realInput" id="btnReal">안경 쓴 사진 올리기</label>
+        </div>
+        <p class="status" id="realStatus" role="status"></p>
+
+        <div class="compare" id="realCompare" hidden>
+          <figure class="cpane"><canvas id="cvRealBefore" aria-label="안경 쓰기 전 사진"></canvas><figcaption class="tag">쓰기 전</figcaption></figure>
+          <figure class="cpane"><canvas id="cvRealPred" aria-label="계산으로 예측한 모습"></canvas><figcaption class="tag tag-after">예측</figcaption></figure>
+          <figure class="cpane"><canvas id="cvRealPhoto" aria-label="실제로 안경을 쓰고 찍은 사진"></canvas><figcaption class="tag tag-real">실제</figcaption></figure>
+        </div>
+
+        <div class="measure" id="realResult" hidden>
+          <div class="mbox mbox-real"><p class="mlabel">실제로 잰 값</p><p class="mvalue" id="realMeasured"></p><p class="msub" id="realMeasuredSub"></p></div>
+          <div class="mbox"><p class="mlabel">예측</p><p class="mvalue" id="realPredicted"></p><p class="msub" id="realPredictedSub"></p></div>
+          <div class="mbox"><p class="mlabel">차이</p><p class="mvalue" id="realDiff"></p><p class="msub" id="realDiffSub"></p></div>
+        </div>
+        <div class="row" id="realActions" hidden>
+          <button type="button" class="btn btn-ink" id="realAdd">기록에 추가</button>
+          <button type="button" class="btn" id="realCalib">이 값으로 보정</button>
+        </div>
+
+        <div class="records" id="records" hidden>
+          <h3>기록 <small id="recordsSummary"></small></h3>
+          <div class="table-scroll">
+            <table class="plain-table rec-table">
+              <thead><tr><th scope="col">#</th><th scope="col">도수</th><th scope="col">렌즈</th><th scope="col">렌즈~눈</th><th scope="col">실측</th><th scope="col">예측</th><th scope="col">차이</th></tr></thead>
+              <tbody id="recRows"></tbody>
+            </table>
+          </div>
+          <div class="row">
+            <button type="button" class="btn" id="recCsv">CSV로 저장</button>
+            <button type="button" class="btn btn-quiet" id="recClear">기록 지우기</button>
+          </div>
+        </div>
+
+        <details class="sub calib-box">
+          <summary>실측값으로 보정</summary>
+          <p class="fine">실제로 잰 눈동자 축소율을 넣으면, 지금 고른 굴절률의 렌즈 위치를 그 값에 맞게 보정해요.</p>
+          <div class="field calib">
+            <label for="calibMeasured">실측 눈동자 축소율</label>
+            <span class="unit"><input type="number" id="calibMeasured" min="0" max="30" step="0.1" inputmode="decimal" placeholder="예: 6.2"> %</span>
+            <button type="button" class="btn" id="calibApply">보정 계산</button>
+            <button type="button" class="btn btn-quiet" id="calibReset">보정 지우기</button>
+          </div>
+          <p class="status" id="calibNote" role="status"></p>
+        </details>
+
+        <p class="fine">재는 방법: 사진 화소에서 홍채와 흰자의 경계를 찾아 눈동자 지름을 재고, 두 눈동자 사이 거리로 나눠 두 사진을 비교해요. 그래서 촬영 거리가 조금 달라도 괜찮아요. 눈동자가 크게 찍힐수록 정확해요(반지름 25 px 이상이면 합성 사진 시험에서 오차 0.1%p 미만). 렌즈 중심이 눈동자 앞에서 양쪽 다 3 mm씩 벗어나면 −4 D에서 약 0.5%p 틀어져요.</p>
+      </section>
+    </div>
+    </details>
+  </main>
+
+  <footer class="foot">
+    <p>근시·난시 안경 전용이에요. 수치는 광학 계산으로 얻은 예측값이라 실제 착용 모습과 다를 수 있어요.</p>
+    <p>2026 산학연계 AI 해커톤 3-2 과제 「안경 착용 후 안구 축소율 예측 모델」 데모</p>
+  </footer>
+</div>
+
+<script src="js/optics.js"></script>
+<script src="js/frames.js"></script>
+<script src="js/face-detect.js"></script>
+<script src="js/sample-face.js"></script>
+<script src="js/render.js"></script>
+<script src="js/sim.js"></script>
+<script src="js/live.js"></script>
+<script src="js/iris-measure.js"></script>
+<script src="js/charts.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
