@@ -25,7 +25,7 @@
 
   var DEFAULTS = {
     rx: { R: { S: -4, C: 0, axis: 180 }, L: { S: -4, C: 0, axis: 180 } },
-    linked: true, lensKey: '160', frameId: 'boston', frameColor: 'black', skin: false,
+    linked: true, lensKey: '160', frameId: 'boston', frameColor: 'black',
     frameScale: 1, frameDy: 0, vd: 12, vdAuto: true, camDist: 1000, pdMode: 'iris', pdMm: 63, mirrored: false,
     view: { mode: 'side', zoom: '', outline: false, pos: 50 },
     opts: { edgeBand: true, depth: true, beforeFrame: false, bevel: 1 / 3 },
@@ -129,7 +129,6 @@
     d.linked = s.linked !== false;
     if (Optics.LENSES.some(function (l) { return l.key === s.lensKey; })) d.lensKey = s.lensKey;
     if (Frames.has(s.frameId)) d.frameId = s.frameId;
-    d.skin = !!s.skin;
     var fr = Frames.byId(d.frameId);
     d.frameColor = fr.colors.indexOf(s.frameColor) >= 0 ? s.frameColor : fr.colors[0];
     d.frameScale = num(s.frameScale, 0.86, 1.16, 1);
@@ -277,7 +276,6 @@
   }
   function paintRanges() { Array.prototype.forEach.call(document.querySelectorAll('input[type="range"]:not(.slider-input)'), paintRange); }
   function syncUI() {
-    $('optSkin').checked = !!state.skin; $('skinBtn').setAttribute('aria-pressed', String(!!state.skin));
     syncRx();
     Array.prototype.forEach.call($('lensSeg').children, function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-key') === state.lensKey)); });
     buildSwatches(); drawThumbs();
@@ -456,7 +454,7 @@
     var W = photo.canvas.width, H = photo.canvas.height, g = photo.geom;
     [beforeCanvas, afterCanvas].forEach(function (c) { if (c.width !== W || c.height !== H) { c.width = W; c.height = H; } });
     var bctx = beforeCanvas.getContext('2d'), actx = afterCanvas.getContext('2d');
-    var from = sourceCanvas(), patch = livePatch();  // 피부 보정을 켰으면 보정한 그림(사진) 또는 덧그릴 얼굴 조각(카메라)
+    var from = sourceCanvas(), patch = livePatch();  // 다듬은 그림(사진) 또는 덧그릴 얼굴 조각(카메라)
     bctx.drawImage(from, 0, 0);
     actx.drawImage(from, 0, 0);
     if (patch) { Skin.draw(bctx, patch); Skin.draw(actx, patch); }
@@ -1657,11 +1655,11 @@
   }
 
   /* ── 이벤트 연결 ───────────────────────────────────────────────────── */
-  /* ── 피부 보정 ─────────────────────────────────────────────────────── */
+  /* ── 얼굴 그림 다듬기 ─────────────────────────────────────────────────────── */
   var SKIN_K = 0.7, skinCopy = null, skinLive = null;
-  /* 그림을 그릴 때 바탕으로 쓰는 사진. 피부 보정을 켰으면 보정한 사본(사진은 한 번 만들어 두고, 카메라는 장면마다 만든다) */
+  /* 그림을 그릴 때 바탕으로 쓰는 사진. 다듬은 사본(사진은 한 번 만들어 두고, 카메라는 장면마다 만든다) */
   function sourceCanvas() {
-    if (!state.skin || !photo || photo.detecting || photo.kind === 'sample' || !photo.geom.mesh || !window.Skin) return photo.canvas;
+    if (!photo || photo.detecting || photo.kind === 'sample' || !photo.geom.mesh || !window.Skin) return photo.canvas;
     var W = photo.canvas.width, H = photo.canvas.height;
     if (photo.kind === 'camera') return photo.canvas;        // 카메라는 장면 전체를 베끼지 않고 얼굴 조각만 덧그린다(livePatch)
     if (!skinCopy || skinCopy.from !== photo.canvas || skinCopy.geom !== photo.geom) {
@@ -1675,13 +1673,8 @@
     return skinCopy.canvas;
   }
   function livePatch() {
-    if (!state.skin || !photo || photo.kind !== 'camera' || photo.detecting || !photo.geom.mesh || !window.Skin) return null;
+    if (!photo || photo.kind !== 'camera' || photo.detecting || !photo.geom.mesh || !window.Skin) return null;
     return Skin.patch(photo.canvas, photo.geom, SKIN_K, 240);
-  }
-  function setSkin(on) {
-    state.skin = !!on;
-    $('optSkin').checked = state.skin; $('skinBtn').setAttribute('aria-pressed', String(state.skin));
-    hudSync(); schedule();
   }
 
   /* ── 퍼스널컬러와 안경 추천 ────────────────────────────────────────────
@@ -1859,7 +1852,6 @@
     setHidden($('hudSample'), !!live || !photo || photo.kind === 'sample');
     $('hudBefore').setAttribute('aria-pressed', String(before));
     $('hudBefore').querySelector('span').textContent = before ? '쓴 후 보기' : '쓰기 전';
-    $('hudSkin').setAttribute('aria-pressed', String(!!state.skin));
   }
   /* 도수 단추: −는 더 마이너스 쪽(세게), +는 0 쪽(약하게). 양쪽 눈에 같이 적용한다 */
   function stepRx(field, d) {
@@ -1877,7 +1869,6 @@
     tap('hudSample', useSample);
     tap('hudBefore', function () { stopBlink(); toggleBlink(); });
     tap('hudShot', saveImage);
-    tap('hudSkin', function () { setSkin(!state.skin); });
     tap('hudMore', function () { setSheet(true); });
     tap('sheetClose', function () { setSheet(false); });
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && sheetOpen()) setSheet(false); });
@@ -1905,8 +1896,6 @@
       if (p) pickFrame(p.id, p.color);
     });
     tap('btnTone', function () { toneAsked = true; setHidden($('recoPanel'), false); toneStart(); });
-    $('optSkin').addEventListener('change', function (e) { setSkin(e.target.checked); });
-    $('skinBtn').addEventListener('click', function () { setSkin(!state.skin); });
     railSync();
   }
 
