@@ -22,7 +22,9 @@ const { chromium } = require('playwright-core');
   }));
 
   // 1) 거절(머리 없는 크롬은 묻는 창 없이 바로 거절한다)
-  let s = await open(['--use-fake-device-for-media-stream']);
+  // Claude 화면 안(허용하면 화면이 새로 열리는 곳)에서의 흐름
+  const onClaude = () => { window.claude = { use: name => Promise.resolve(name === 'permissions' ? { state: () => Promise.resolve('prompt') } : null) }; };
+  let s = await open(['--use-fake-device-for-media-stream'], onClaude);
   await s.page.evaluate(() => localStorage.clear());
   await s.page.reload({ waitUntil: 'load' }); await s.page.waitForTimeout(400);
   let a = await info(s.page);
@@ -47,6 +49,27 @@ const { chromium } = require('playwright-core');
   a = await info(s.page);
   ok('오래된 기록: 안내 없음', a.status === '' && !a.flag, a.status);
   ok('오류 없음(거절)', s.errs.length === 0, s.errs);
+  await s.browser.close();
+  // 1-2) 보통 웹사이트(깃허브 주소 등): 브라우저 설정에서 풀라고 알린다
+  s = await open(['--use-fake-device-for-media-stream']);
+  await s.page.evaluate(() => localStorage.clear());
+  await s.page.reload({ waitUntil: 'load' }); await s.page.waitForTimeout(400);
+  await s.page.click('#btnCam'); await s.page.waitForTimeout(600);
+  a = await info(s.page);
+  ok('웹사이트에서 거절: 사이트 설정에서 허용하라는 안내', /막혀 있어요/.test(a.status) && /사이트 설정/.test(a.status) && a.cam && !a.live, a.status);
+  await s.browser.close();
+  // 1-3) 카카오톡 안 브라우저: 다른 브라우저로 열라는 안내
+  {
+    const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox', '--disable-gpu', '--use-fake-device-for-media-stream'] });
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 800 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true,
+      userAgent: 'Mozilla/5.0 (Linux; Android 13; SM-S911N) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0.0.0 Mobile Safari/537.36;KAKAOTALK 10.4.5' });
+    const page = await ctx.newPage(); const errs = []; page.on('pageerror', e => errs.push(e.message));
+    await page.goto('http://127.0.0.1:8765/index.html', { waitUntil: 'load' }); await page.waitForTimeout(500);
+    await page.click('#btnCam'); await page.waitForTimeout(600);
+    a = await info(page);
+    ok('카카오톡 안에서 거절: 다른 브라우저로 열라는 안내', /카카오톡 안에서/.test(a.status) && /다른 브라우저/.test(a.status) && errs.length === 0, a.status);
+    s = { browser, page, errs };
+  }
   await s.browser.close();
 
   // 3) 카메라가 없는 기기
