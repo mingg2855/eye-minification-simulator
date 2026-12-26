@@ -26,6 +26,9 @@
     gray:     { name: '그레이',   kind: 'solid',    base: '#4a4f55', hi: '#8f979e', lo: '#1d2024' },
     cgray:    { name: '투명 그레이', kind: 'clear', base: 'rgba(120,128,136,0.50)', hi: 'rgba(240,244,247,0.80)', lo: 'rgba(58,66,74,0.62)' },
     cbrown:   { name: '투명 브라운', kind: 'clear', base: 'rgba(160,112,78,0.52)', hi: 'rgba(250,232,214,0.80)', lo: 'rgba(92,58,36,0.62)' },
+    /* 아래는 매장 안경테(shop.js)에서 쓰는 색 */
+    ctaupe:   { name: '투명 토프', kind: 'clear',   base: 'rgba(126,110,98,0.55)', hi: 'rgba(238,230,222,0.80)', lo: 'rgba(66,54,46,0.66)' },
+    mbrown:   { name: '브라운 메탈', kind: 'metal', base: '#4a332b', hi: '#a07f70', lo: '#1c110d' },
     cpink:    { name: '투명 핑크', kind: 'clear',   base: 'rgba(232,176,160,0.50)', hi: 'rgba(255,240,234,0.85)', lo: 'rgba(160,104,90,0.55)' }
   };
 
@@ -80,6 +83,12 @@
   function outline(frame, scale, side, N) {
     var k = scale || 1;
     var A = frame.A * k, B = frame.B * k;
+    /* 사진에서 딴 렌즈 윤곽(귀 쪽이 +x)이 있으면 그것을 쓴다 */
+    if (frame.contour) {
+      var cn = frame.contour.length, m = N || cn, pts = [];
+      for (var ci = 0; ci < m; ci++) { var cp = frame.contour[Math.round(ci * cn / m) % cn]; pts.push([side * cp[0] * k, cp[1] * k]); }
+      return pts;
+    }
     var a = A / 2, b = B / 2, sh = frame.shape;
     var n = N || 96, raw = [];
     for (var i = 0; i < n; i++) {

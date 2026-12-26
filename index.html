@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ko" data-ui="classic">
+<html lang="ko" data-ui="simple">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -12,6 +12,16 @@
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
+
+<!-- 로딩 화면: ICU 코퍼레이션 홈페이지 첫 화면(배경 영상의 한 장면, 로고, 문구). 준비가 끝나면 app.js가 걷어 낸다 -->
+<div class="boot" id="boot" role="status" aria-label="불러오는 중">
+  <div class="boot-in">
+    <img class="boot-logo" alt="ICU Corporation" width="164" height="24" src="data:image/png;base64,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">
+    <p class="boot-head">OUR SIGHT IS ONE OF THE MOST PRECIOUS SENSES IN OUR LIFE</p>
+    <p class="boot-sub">안경 쓴 내 눈, 미리 보기</p>
+    <div class="boot-bar" aria-hidden="true"><i></i></div>
+  </div>
+</div>
 
 <!-- 새 화면: 사진·영상이 화면을 가득 채우고 그 위에 단추가 뜬다(app.js가 비교 사진 칸을 이 안으로 옮긴다). 주소 끝에 ?ui=classic 을 붙이면 예전 화면 -->
 <div class="screen" id="screen"></div>
@@ -123,12 +133,13 @@
               <button type="button" class="hud-step" id="hudAxPlus" aria-label="축 늘리기">+</button>
             </div>
             <div class="hud-tabs" role="group" aria-label="안경 고르기">
-              <button type="button" id="hudTabBase" aria-pressed="true">안경테</button>
+              <button type="button" id="hudTabShop" aria-pressed="true">매장 안경테</button>
+              <button type="button" id="hudTabBase" aria-pressed="false">기본 모양</button>
               <button type="button" id="hudTabReco" aria-pressed="false">내게 어울리는 테</button>
             </div>
             <div class="rail-box" id="baseBox">
               <div class="rail" id="hudRail" role="group" aria-label="안경테 모양"></div>
-              <p class="rail-label"><b id="hudLabel"></b><span class="swatches mini" id="hudColors" role="group" aria-label="안경테 색상"></span></p>
+              <p class="rail-label"><b id="hudLabel"></b><small id="hudInfo"></small><span class="swatches mini" id="hudColors" role="group" aria-label="안경테 색상"></span></p>
             </div>
             <div class="rail-box" id="recoPanel" hidden>
               <p class="tone-line" id="toneLine" role="status"></p>
@@ -230,7 +241,7 @@
         </details>
       </section>
 
-      <section class="card step">
+      <section class="card step" id="lensCard">
         <div class="step-head">
           <h2><b>3</b>렌즈</h2>
           <p class="now" id="lensNow"></p>
@@ -510,6 +521,7 @@
 <script src="js/optics.js"></script>
 <script src="js/frames.js"></script>
 <script src="js/catalog.js"></script>
+<script src="js/shop.js"></script>
 <script src="js/face-detect.js"></script>
 <script src="js/sample-face.js"></script>
 <script src="js/render.js"></script>
