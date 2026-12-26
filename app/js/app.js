@@ -25,7 +25,7 @@
 
   var DEFAULTS = {
     rx: { R: { S: -4, C: 0, axis: 180 }, L: { S: -4, C: 0, axis: 180 } },
-    linked: true, lensKey: '160', frameId: 'boston', frameColor: 'black',
+    linked: true, lensKey: '160', frameId: 's5', frameColor: 'black',
     frameScale: 1, frameDy: 0, vd: 12, vdAuto: true, camDist: 1000, pdMode: 'iris', pdMm: 63, mirrored: false,
     view: { mode: 'side', zoom: '', outline: false, pos: 50 },
     opts: { edgeBand: true, depth: true, beforeFrame: false, bevel: 1 / 3 },
@@ -33,7 +33,7 @@
   };
 
   /* 새 화면(사진이 화면을 가득 채우고 단추가 그 위에 뜬다)이 기본. 주소 끝에 ?ui=classic 을 붙이면 예전 화면 */
-  var SIMPLE = false;   // 전체 화면 카메라 방식의 새 화면은 아직 쓰지 않는다
+  var SIMPLE = true;    // 전체 화면 카메라 방식의 새 화면    // 전체 화면 카메라 방식의 새 화면
   document.documentElement.setAttribute('data-ui', SIMPLE ? 'simple' : 'classic');
 
   var state = clone(DEFAULTS);
@@ -520,7 +520,8 @@
     $('heroNote').textContent = note;
     var v = Sim.verdict(s.minif), box = $('verdict');
     $('heroPill').setAttribute('data-level', String(v.level));
-    $('heroPillText').textContent = v.text;
+    var pct = Math.abs(s.minif * 100).toFixed(1) + '%';
+    $('heroPillText').textContent = !SIMPLE ? v.text : (Math.abs(s.minif) < 0.0005 ? '눈 크기가 그대로예요' : '눈이 ' + pct + (s.minif > 0 ? ' 작아 보여요' : ' 커 보여요'));
     $('heroPillMm').textContent = '눈동자 ' + IRIS_MM.toFixed(1) + ' → ' + (IRIS_MM * (1 - s.minif)).toFixed(1) + '\u00a0mm';
     $('sizeAfter').style.width = clamp((1 - s.minif) * 100, 0, 100).toFixed(2) + '%';   // 막대 끝의 분홍만큼 작아짐
     if (box.getAttribute('data-level') !== String(v.level)) {
@@ -1679,7 +1680,8 @@
 
   /* ── 퍼스널컬러와 안경 추천 ────────────────────────────────────────────
    * 얼굴 색을 재서(tone.js) 계절을 어림하고, 실제 안경테 목록(catalog.js)에서 색·크기·렌즈 두께가 맞는 것을 고른다. */
-  var tone = null, toneAsked = false, railTab = 'base', recoSig = '', recoRows = null;
+  var tone = null, toneAsked = false, railTab = 'shop', recoSig = '', recoRows = null;
+  var Goods = (typeof Shop !== 'undefined' && Shop.LIST.length) ? Shop : Catalog;     // 추천할 상품: 매장 안경테
   function wantTone() { return SIMPLE ? railTab === 'reco' : toneAsked; }
   function toneReset() { tone = null; recoSig = ''; if (wantTone()) renderReco(); }
   function toneStart() {
@@ -1708,7 +1710,7 @@
   }
   function recoCompute() {
     var g = photo.geom, faceW = faceWidthMm(), se = meanSE(), st = S();
-    var items = Catalog.LIST.map(function (p) {
+    var items = Goods.LIST.map(function (p) {
       var et = null;
       if (Math.abs(se) >= 0.75) {
         var s2 = {}, k;
@@ -1720,7 +1722,7 @@
     });
     var seen = {}, out = [];
     Tone.rank(items, { season: tone.res.key, faceW: faceW, se: se }).forEach(function (r) {
-      var c = Catalog.byId(r.id).color;
+      var c = Goods.byId(r.id).color;
       seen[c] = (seen[c] || 0) + 1;
       if (seen[c] <= 4 && out.length < 10) out.push(r);
     });
@@ -1755,16 +1757,16 @@
     recoRows = recoCompute();
     rail.textContent = '';
     recoRows.forEach(function (row, i) {
-      var p = Catalog.byId(row.id), cv = h('canvas', { width: '132', height: '66' });
+      var p = Goods.byId(row.id), cv = p.thumb ? h('img', { src: p.thumb, alt: '' }) : h('canvas', { width: '132', height: '66' });
       var b = h('button', { type: 'button', class: 'rail-btn', 'data-id': p.id, 'aria-pressed': String(state.frameId === p.id), 'aria-label': p.brand + ' ' + p.model, title: p.brand + ' ' + p.model }, [cv]);
       if (i < 3) b.appendChild(h('em', { text: String(i + 1) }));
-      Render.drawThumb(cv, Frames.byId(p.id), p.color);
+      if (!p.thumb) Render.drawThumb(cv, Frames.byId(p.id), p.color);
       rail.appendChild(b);
     });
     renderRecoLabel();
   }
   function renderRecoLabel() {
-    var label = $('recoLabel'), p = Catalog.byId(state.frameId), row = null;
+    var label = $('recoLabel'), p = Goods.byId(state.frameId), row = null;
     label.textContent = '';
     (recoRows || []).forEach(function (r) { if (p && r.id === p.id) row = r; });
     if (!p || !row) { if (recoRows && recoRows.length) label.appendChild(h('span', { text: '눌러서 써 보세요' })); return; }
@@ -1773,8 +1775,8 @@
     why.push(row.fit === 'good' ? '얼굴 폭에 맞아요' : (row.fit === 'wide' ? '얼굴보다 조금 넓어요' : '얼굴보다 조금 좁아요'));
     if (row.et > 0) why.push('렌즈 가장자리 ' + row.et.toFixed(1) + ' mm');
     label.appendChild(h('b', { text: p.brand + ' ' + p.model }));
-    label.appendChild(h('span', { text: won(p.price) + ' · 테 폭 ' + mmText(p.total) + ' mm · ' + why.join(' · ') }));
-    label.appendChild(h('a', { href: p.url, target: '_blank', rel: 'noopener', text: '상품 보기' }));
+    label.appendChild(h('span', { text: (p.price ? won(p.price) + ' · ' : '') + '테 폭 ' + mmText(p.total) + ' mm · ' + why.join(' · ') }));
+    if (p.url) label.appendChild(h('a', { href: p.url, target: '_blank', rel: 'noopener', text: '상품 보기' }));
   }
 
   /* ── 안경 고르기(아래에서 옆으로 넘기는 줄) ─────────────────────────── */
@@ -1787,9 +1789,13 @@
   }
   function buildRail() {
     var rail = $('hudRail');
+    if (typeof Shop !== 'undefined') Shop.LIST.forEach(function (p) {
+      var name = p.brand + ' ' + p.model;
+      rail.appendChild(h('button', { type: 'button', class: 'rail-btn rail-photo', 'data-id': p.id, 'data-set': 'shop', 'aria-pressed': 'false', 'aria-label': name, title: name }, [h('img', { src: p.thumb, alt: '' })]));
+    });
     Frames.LIST.forEach(function (f) {
       var cv = h('canvas', { width: '132', height: '66' });
-      rail.appendChild(h('button', { type: 'button', class: 'rail-btn', 'data-id': f.id, 'aria-pressed': 'false', 'aria-label': f.name, title: f.name }, [cv]));
+      rail.appendChild(h('button', { type: 'button', class: 'rail-btn', 'data-id': f.id, 'data-set': 'base', 'aria-pressed': 'false', 'aria-label': f.name, title: f.name }, [cv]));
     });
   }
   function centerIn(rail, btn) {
@@ -1803,10 +1809,14 @@
     Array.prototype.forEach.call($('hudRail').children, function (b) {
       var f = Frames.byId(b.getAttribute('data-id')), on = f.id === state.frameId;
       b.setAttribute('aria-pressed', String(on));
-      Render.drawThumb(b.querySelector('canvas'), f, on ? state.frameColor : f.colors[0]);
-      if (on) onBtn = b;
+      setHidden(b, railTab !== 'reco' && b.getAttribute('data-set') !== railTab);
+      var cv = b.querySelector('canvas');
+      if (cv) Render.drawThumb(cv, f, on ? state.frameColor : f.colors[0]);
+      if (on && !b.hasAttribute('hidden')) onBtn = b;
     });
-    $('hudLabel').textContent = frame.product ? '' : frame.name;
+    var sp = frame.shop && typeof Shop !== 'undefined' ? Shop.byId(frame.id) : null;
+    $('hudLabel').textContent = sp ? sp.brand + ' ' + sp.model : (frame.product ? '' : frame.name);
+    $('hudInfo').textContent = sp ? [sp.kind, sp.A + '□' + sp.DBL + (sp.est ? ' 어림' : ''), sp.price ? won(sp.price) : ''].filter(Boolean).join(' · ') : '';
     var row = $('hudColors');
     row.textContent = '';
     if (!frame.product) frame.colors.forEach(function (key) {
@@ -1827,9 +1837,10 @@
   }
   function setTab(t) {
     railTab = t;
+    $('hudTabShop').setAttribute('aria-pressed', String(t === 'shop'));
     $('hudTabBase').setAttribute('aria-pressed', String(t === 'base'));
     $('hudTabReco').setAttribute('aria-pressed', String(t === 'reco'));
-    setHidden($('baseBox'), t !== 'base'); setHidden($('recoPanel'), t !== 'reco');
+    setHidden($('baseBox'), t === 'reco'); setHidden($('recoPanel'), t !== 'reco');
     if (t === 'reco') { if (!tone) toneStart(); else renderReco(); }
     railSync();
   }
@@ -1882,6 +1893,7 @@
       var row = $('hudAstigRow'), open = row.hasAttribute('hidden');
       setHidden(row, !open); $('hudAstig').setAttribute('aria-expanded', String(open));
     });
+    tap('hudTabShop', function () { setTab('shop'); });
     tap('hudTabBase', function () { setTab('base'); });
     tap('hudTabReco', function () { setTab('reco'); });
     $('hudRail').addEventListener('click', function (e) { var b = e.target.closest('button'); if (b) pickFrame(b.getAttribute('data-id')); });
@@ -1892,11 +1904,11 @@
     });
     $('recoRail').addEventListener('click', function (e) {
       var b = e.target.closest('button'); if (!b) return;
-      var p = Catalog.byId(b.getAttribute('data-id'));
+      var p = Goods.byId(b.getAttribute('data-id'));
       if (p) pickFrame(p.id, p.color);
     });
     tap('btnTone', function () { toneAsked = true; setHidden($('recoPanel'), false); toneStart(); });
-    railSync();
+    setTab(Frames.byId(state.frameId).shop ? 'shop' : 'base');
   }
 
   function on(id, type, fn) { $(id).addEventListener(type, fn); }
@@ -2064,6 +2076,13 @@
     }, { passive: true });
   }
 
+  /* 로딩 화면: 첫 그림이 준비되고 1.8초가 지나면 걷어 낸다 */
+  function bootDone() {
+    var el = $('boot'); if (!el) return;
+    var t0 = (window.performance && performance.timing && performance.timing.navigationStart) || Date.now();
+    setTimeout(function () { el.classList.add('out'); el.setAttribute('aria-hidden', 'true'); }, Math.max(0, 1800 - (Date.now() - t0)));
+  }
+
   /* ── 시작 ──────────────────────────────────────────────────────────── */
   function start(saved) {
     state = sanitize(saved && saved.rx ? saved : loadLocal());
@@ -2094,6 +2113,7 @@
     }
     initSave();
     warmFonts();
+    bootDone();
     var hot = window.claude && window.claude.hot;
     if (hot && typeof hot.snapshot === 'function') hot.snapshot(exportState);
   }

@@ -10,7 +10,7 @@ const APP = process.env.APP ? path.resolve(process.env.APP) : path.join(__dirnam
 const [out, flag] = process.argv.slice(2);
 if (!out) { console.error('usage: node build_single.js <out.html> [--embed]'); process.exit(1); }
 const embed = flag === '--embed';
-const WANT = +process.env.COUNT || 14;
+const WANT = +process.env.COUNT || 15;
 
 const read = p => fs.readFileSync(path.join(APP, p), 'utf8');
 const inlineJs = s => s.replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\!--');
