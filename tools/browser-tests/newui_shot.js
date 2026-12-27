@@ -1,0 +1,148 @@
+// 새 화면: 찍은 뒤 화면(안경 사진·제품명·가격)과 더보기의 관리자 칸 시험. node newui_shot.js [phone|pc] [mjpeg]   (URL=<주소> 로 다른 주소)
+// 휴대폰 시험은 실제 휴대폰처럼 세로로 긴 영상(9:16)을 그대로 받게 한다(크롬의 가짜 카메라는 요청한 크기에 맞춰 영상을 잘라 버린다).
+const { chromium } = require('playwright-core');
+(async () => {
+  const phone = process.argv[2] !== 'pc', file = process.argv[3] || (phone ? '/tmp/cam/phone720.mjpeg' : '/tmp/cam/fake.mjpeg'), tag = phone ? 'phone' : 'pc';
+  let fail = 0;
+  const ok = (name, cond, extra) => { if (!cond) fail++; console.log((cond ? 'ok   ' : 'FAIL ') + name + (extra !== undefined ? '  ' + JSON.stringify(extra) : '')); };
+  const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox', '--disable-gpu',
+    '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--use-file-for-fake-video-capture=' + file] });
+  const ctx = await browser.newContext({ viewport: phone ? { width: 390, height: 760 } : { width: 1366, height: 768 }, deviceScaleFactor: phone ? 2 : 1, hasTouch: phone, isMobile: phone, acceptDownloads: true });
+  const page = await ctx.newPage();
+  if (phone) await page.addInitScript(() => { const md = navigator.mediaDevices, orig = md.getUserMedia.bind(md); md.getUserMedia = () => orig({ video: true, audio: false }); });
+  const logs = [];
+  page.on('pageerror', e => logs.push('[pageerror] ' + e.message + ' ' + (e.stack || '').split('\n').slice(0, 4).join(' | ')));
+  page.on('console', m => { if (m.type() === 'error' && !/404|XNNPACK|TensorFlow Lite/.test(m.text())) logs.push('[console] ' + m.text()); });
+  const shot = async name => { await page.screenshot({ path: 'out/nus_' + tag + '_' + name + '.png' }); };
+  const boot = async () => { await page.waitForFunction(() => document.getElementById('boot').classList.contains('out'), null, { timeout: 120000 }); await page.waitForTimeout(1500); };
+  const sig = () => page.evaluate(() => { const c = document.getElementById('cvAfter'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let hsh = 0; for (let i = 0; i < d.length; i += 97) hsh = (hsh * 31 + d[i]) >>> 0; return hsh; });
+  const panel = () => page.evaluate(() => {
+    const $ = id => document.getElementById(id), vis = el => !!el && !el.hidden && el.getClientRects().length > 0, box = el => { const b = el.getBoundingClientRect(); return { y: Math.round(b.top), h: Math.round(b.height), w: Math.round(b.width) }; };
+    const on = document.querySelector('#hudRail [aria-pressed="true"]'), id = on && on.getAttribute('data-id'), p = id && window.Shop.byId(id);
+    return { open: vis($('shotPanel')), flag: document.documentElement.getAttribute('data-shot'), id: id, name: $('shotName').textContent, kind: $('shotKind').textContent, price: $('shotPrice').textContent, line: $('shotLine').textContent,
+      pic: vis($('shotPic')) ? ($('shotPic').getAttribute('src') || '').slice(0, 22) : '', picSame: !!on && on.querySelector('img') && on.querySelector('img').getAttribute('src') === $('shotPic').getAttribute('src'),
+      base: p && { name: p.brand + ' ' + p.model, short: p.short, price: p.price, A: p.A, DBL: p.DBL }, box: vis($('shotPanel')) ? box($('shotPanel')) : null, vh: innerHeight, vw: innerWidth,
+      hidden: ['hudBottom', 'hudRxBox'].map(i => getComputedStyle($(i)).visibility).join(), save: vis($('shotSave')), back: vis($('shotBack')), note: $('shotNote').textContent, verdict: vis($('verdict')) };
+  });
+  const admin = () => page.evaluate(() => {
+    const $ = id => document.getElementById(id), vis = el => !!el && !el.hidden && el.getClientRects().length > 0;
+    return { lock: vis($('adminLock')), body: vis($('adminBody')), msg: $('adminMsg').textContent, say: $('adminSay').textContent, items: $('adminList').children.length,
+      rows: Array.from($('adminList').children).map(d => d.getAttribute('data-id') + ':' + d.querySelector('[data-k="name"]').value + ':' + d.querySelector('[data-k="price"]').value) };
+  });
+  const won = v => String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '원';
+
+  await page.goto(process.env.URL || 'http://127.0.0.1:8765/index.html', { waitUntil: 'load' });
+  await page.evaluate(() => { try { localStorage.clear(); } catch (e) {} });
+  await page.reload({ waitUntil: 'load' });
+  await boot();
+  const cam = await page.evaluate(() => { const s = window.Live.stats(); return s && s.width + 'x' + s.height; });
+  console.log('카메라 ' + cam);
+
+  // 1. 찍기 전: 화면은 움직이고, 아래 단추 묶음은 화면의 30% 아래
+  const lay = await page.evaluate(() => { const r = document.getElementById('hudRail').getBoundingClientRect(); return { top: Math.round(r.top), vh: innerHeight }; });
+  ok('아래 단추 묶음은 화면 높이의 30% 아래', lay.vh - lay.top < lay.vh * 0.3, lay);
+  const a1 = await sig(); await page.waitForTimeout(500); const a2 = await sig();
+  ok('찍기 전에는 화면이 움직인다', a1 !== a2);
+  let p = await panel();
+  ok('찍기 전에는 안경 정보 화면이 없다', !p.open && !p.flag);
+
+  // 2. 찍기: 화면이 멈추고 단추들이 있던 자리에 고른 안경의 사진·제품명·가격
+  await page.click('#hudShot');
+  await page.waitForTimeout(500);
+  p = await panel();
+  ok('찍으면 안경 정보 화면이 뜬다', p.open && p.flag === '1' && p.back, { name: p.name, kind: p.kind, price: p.price });
+  ok('제품명은 고른 테의 것', p.base && p.name === p.base.name, [p.name, p.base && p.base.name]);
+  ok('간단한 이름과 크기가 같이 나온다', p.base && p.kind.indexOf(p.base.short) === 0 && p.kind.indexOf(p.base.A + '□' + p.base.DBL) > 0, p.kind);
+  ok('가격표가 읽힌 테면 가격이, 아니면 빈칸', p.base && p.price === (p.base.price ? won(p.base.price) : ''), [p.price, p.base && p.base.price]);
+  ok('안경 사진은 고르는 줄의 사진과 같다', /^data:image\//.test(p.pic) && p.picSame, p.pic);
+  ok('도수와 결과 한 줄이 같이 나온다', /^도수 .+ · 눈/.test(p.line), p.line);
+  ok('아래 단추들과 도수 막대는 숨는다(자리만 남김)', p.hidden === 'hidden,hidden', p.hidden);
+  ok('정보 칸은 화면 아래쪽에 붙어 있다', p.box && p.box.y + p.box.h > p.vh - 30 && p.box.h < p.vh * 0.42, p.box);
+  ok('결과 알약은 그대로 보인다', p.verdict);
+  const b1 = await sig(); await page.waitForTimeout(700); const b2 = await sig();
+  ok('찍은 뒤에는 화면이 멈춰 있다', b1 === b2);
+  await shot('1shot');
+
+  // 3. 사진 저장: 결과 카드가 내려받아진다
+  if (p.save) {
+    const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 20000 }), page.click('#shotSave')]);
+    const path = 'out/nus_' + tag + '_card.png';
+    await dl.saveAs(path);
+    await page.waitForTimeout(300);
+    ok('사진 저장을 누르면 결과 카드를 내려받는다', dl.suggestedFilename() === 'eye-size-preview.png' && require('fs').statSync(path).size > 50000, dl.suggestedFilename());
+    ok('저장했다고 그 칸에 알린다', /저장했어요/.test((await panel()).note));
+  } else ok('저장 단추가 보인다', false);
+
+  // 4. 다시 찍기 / Esc
+  await page.click('#shotBack');
+  await page.waitForTimeout(600);
+  p = await panel();
+  ok('다시 찍기를 누르면 카메라 화면으로 돌아온다', !p.open && !p.flag && p.hidden === 'visible,visible');
+  const c1 = await sig(); await page.waitForTimeout(500); const c2 = await sig();
+  ok('돌아오면 화면이 다시 움직인다', c1 !== c2);
+  await page.click('#hudShot'); await page.waitForTimeout(300);
+  await page.keyboard.press('Escape'); await page.waitForTimeout(300);
+  ok('Esc 로도 닫힌다', !(await panel()).open);
+
+  // 5. 관리자 칸: 틀린 비밀번호, 맞는 비밀번호, 제품명·가격·사진 고치기
+  const id = p.id;
+  await page.click('#hudMore'); await page.waitForTimeout(700);
+  await page.evaluate(() => { const d = document.getElementById('adminCard'); d.open = true; d.scrollIntoView({ block: 'start' }); });
+  await page.waitForTimeout(300);
+  let a = await admin();
+  ok('관리자 칸은 잠겨 있다', a.lock && !a.body && a.items === 0, a);
+  await page.fill('#adminPw', '1234'); await page.click('#adminGo'); await page.waitForTimeout(200);
+  a = await admin();
+  ok('틀린 비밀번호로는 안 열린다', a.lock && !a.body && /달라요/.test(a.msg), a.msg);
+  await page.fill('#adminPw', '0000'); await page.press('#adminPw', 'Enter'); await page.waitForTimeout(300);
+  a = await admin();
+  ok('0000 을 넣으면 열리고 안경테 8종이 나온다', !a.lock && a.body && a.items === 8, a.rows);
+  await shot('2admin');
+  const row = '#adminList [data-id="' + id + '"] ';
+  await page.fill(row + '[data-k="name"]', '시험 안경 A-100'); await page.dispatchEvent(row + '[data-k="name"]', 'change');
+  await page.fill(row + '[data-k="price"]', '123,000원'); await page.dispatchEvent(row + '[data-k="price"]', 'change');
+  await page.waitForTimeout(200);
+  a = await admin();
+  ok('제품명과 가격을 고치면 저장했다고 알린다', /저장했어요/.test(a.say) && a.rows.some(r => r === id + ':시험 안경 A-100:123000'), a.rows.filter(r => r.indexOf(id + ':') === 0));
+  const png = Buffer.from((await page.evaluate(() => { const c = document.createElement('canvas'); c.width = 1200; c.height = 800; const x = c.getContext('2d'); x.fillStyle = '#2255aa'; x.fillRect(0, 0, 1200, 800); x.fillStyle = '#ffcc00'; x.fillRect(300, 250, 600, 300); return c.toDataURL('image/png'); })).split(',')[1], 'base64');
+  await page.setInputFiles(row + '[data-k="photo"]', { name: 'frame.png', mimeType: 'image/png', buffer: png });
+  await page.waitForFunction(sel => /^data:image\/jpeg/.test(document.querySelector(sel).getAttribute('src') || ''), row + '.admin-pic', { timeout: 10000 });
+  ok('사진을 넣으면 그 사진으로 바뀐다', true);
+  await page.click('#sheetClose'); await page.waitForTimeout(700);
+  a = await admin();
+  ok('더보기를 닫으면 관리자 칸은 다시 잠긴다', !a.body && a.items === 0);
+  await page.click('#hudShot'); await page.waitForTimeout(500);
+  p = await panel();
+  ok('찍은 뒤 화면에 고친 제품명·가격·사진이 보인다', p.name === '시험 안경 A-100' && p.price === '123,000원' && /^data:image\/jpeg/.test(p.pic) && p.picSame, { name: p.name, price: p.price, pic: p.pic });
+  await shot('3shot_edited');
+  await page.click('#shotBack');
+
+  // 6. 다시 열어도 남아 있고, 처음 값으로 되돌릴 수 있다
+  await page.reload({ waitUntil: 'load' });
+  await boot();
+  await page.evaluate(i => { const b = document.querySelector('#hudRail [data-id="' + i + '"]'); if (b.getAttribute('aria-pressed') !== 'true') b.click(); }, id);
+  await page.waitForTimeout(700);
+  await page.click('#hudShot'); await page.waitForTimeout(500);
+  p = await panel();
+  ok('화면을 다시 열어도 고친 정보가 남아 있다', p.id === id && p.name === '시험 안경 A-100' && p.price === '123,000원', { id: p.id, name: p.name, price: p.price });
+  await page.click('#shotBack');
+  await page.click('#hudMore'); await page.waitForTimeout(700);
+  await page.evaluate(() => { const d = document.getElementById('adminCard'); d.open = true; d.scrollIntoView({ block: 'start' }); });
+  await page.fill('#adminPw', '0000'); await page.click('#adminGo'); await page.waitForTimeout(300);
+  await page.fill(row + '[data-k="price"]', ''); await page.dispatchEvent(row + '[data-k="price"]', 'change'); await page.waitForTimeout(150);
+  const cleared = await page.evaluate(i => { const o = JSON.parse(localStorage.getItem('eyeMinifSim.shopInfo') || '{}'); return o[i] && o[i].price; }, id);
+  ok('가격을 지우면 가격 없이 둔다', cleared === '' || cleared === undefined, cleared);
+  await page.click('#adminReset'); await page.waitForTimeout(150);
+  ok('처음 값으로는 한 번 더 눌러야 지운다', /한 번 더/.test(await page.textContent('#adminReset')) && (await admin()).rows.some(r => r.indexOf(id + ':시험 안경 A-100') === 0));
+  await page.click('#adminReset'); await page.waitForTimeout(300);
+  a = await admin();
+  const kept = await page.evaluate(() => localStorage.getItem('eyeMinifSim.shopInfo'));
+  ok('두 번 누르면 처음 값으로 돌아간다', kept === '{}' && !a.rows.some(r => /시험 안경/.test(r)), kept);
+  await page.click('#sheetClose'); await page.waitForTimeout(500);
+
+  console.log(logs.length ? logs.join('\n') : 'no console errors');
+  if (logs.length) fail++;
+  console.log(fail ? fail + '개 실패' : '모두 통과');
+  await browser.close();
+  process.exit(fail ? 1 : 0);
+})();

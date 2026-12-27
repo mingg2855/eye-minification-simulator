@@ -46,7 +46,7 @@ const { chromium } = require('playwright-core');
   ok('1위 테를 씌워 놓았다', /^s\d#1\*/.test(v.rail), v.rail);
   ok('줄 아래에는 간단한 이름 하나만(제품명·가격·까닭 없음)', NAMES.includes(v.label) && v.labelAll === v.label, v.labelAll);
   ok('줄의 단추 이름에도 제품명·가격이 없다', !/[A-Z]{3}|원|\d{2}/.test(v.titles) && NAMES.every(n => v.titles.includes(n)), v.titles);
-  // 배치: 오른쪽 위에는 더보기만, 도수는 오른쪽 가장자리의 세로 막대, 저장(찍기)은 맨 아래 가운데, 쓰기 전은 그 왼쪽
+  // 배치: 오른쪽 위에는 더보기만, 도수는 오른쪽 가장자리의 가는 세로 막대, 결과 한 줄은 맨 위 가운데, 찍기는 맨 아래 가운데, 쓰기 전은 그 왼쪽
   const lay = await page.evaluate(() => {
     const r = id => { const e = document.getElementById(id); if (!e || e.hidden || !e.getClientRects().length) return null; const b = e.getBoundingClientRect(); return { x: Math.round(b.left), y: Math.round(b.top), w: Math.round(b.width), h: Math.round(b.height), cx: Math.round(b.left + b.width / 2), cy: Math.round(b.top + b.height / 2) }; };
     const side = document.querySelector('.hud-side');
@@ -54,9 +54,11 @@ const { chromium } = require('playwright-core');
       verdict: r('verdict'), rail: r('hudRail'), label: r('hudLabel') };
   });
   ok('오른쪽 위에는 더보기만 있다', lay.sideButtons.join() === 'hudMore' && lay.more.cx > lay.vw - 80 && lay.more.y < 40, lay.sideButtons);
-  ok('도수는 오른쪽 가장자리의 세로 막대', lay.rx && lay.rx.x + lay.rx.w > lay.vw - 12 && lay.rx.w < 90 && lay.slide.h > lay.slide.w * 1.8 && lay.rx.y > lay.more.y + lay.more.h - 4 && lay.rx.y + lay.rx.h <= lay.verdict.y, { rx: lay.rx, slide: lay.slide, verdict: lay.verdict });
-  ok('저장(찍기) 단추는 맨 아래 가운데', lay.shot && Math.abs(lay.shot.cx - lay.vw / 2) <= 6 && lay.shot.y + lay.shot.h > lay.vh - 30 && lay.shot.y > lay.label.y, lay.shot);
-  if (phone) ok('쓰기 전 단추는 저장 왼쪽, 같은 줄', lay.before && lay.before.x + lay.before.w <= lay.shot.x && Math.abs(lay.before.cy - lay.shot.cy) < 24, lay.before);
+  ok('도수는 오른쪽 가장자리의 가는 세로 막대(더보기 아래, 안경테 줄 위)', lay.rx && lay.rx.x + lay.rx.w > lay.vw - 12 && lay.rx.w <= 50 && lay.slide.h > lay.slide.w * 1.8 && lay.rx.y > lay.more.y + lay.more.h - 4 && lay.rx.y + lay.rx.h <= lay.rail.y + 2, { rx: lay.rx, slide: lay.slide, rail: lay.rail });
+  ok('결과 한 줄은 맨 위 가운데의 작은 알약', lay.verdict && Math.abs(lay.verdict.cx - lay.vw / 2) <= 4 && lay.verdict.y + lay.verdict.h < 110 && lay.verdict.h <= 60, lay.verdict);
+  ok('아래 단추 묶음은 화면 높이의 30% 아래', lay.vh - lay.rail.y < lay.vh * 0.3, { from: lay.rail.y, vh: lay.vh, share: +((lay.vh - lay.rail.y) / lay.vh).toFixed(3) });
+  ok('찍기 단추는 맨 아래 가운데', lay.shot && Math.abs(lay.shot.cx - lay.vw / 2) <= 6 && lay.shot.y + lay.shot.h > lay.vh - 30 && lay.shot.y > lay.label.y, lay.shot);
+  if (phone) ok('쓰기 전 단추는 찍기 왼쪽, 같은 줄', lay.before && lay.before.x + lay.before.w <= lay.shot.x && Math.abs(lay.before.cy - lay.shot.cy) < 24, lay.before);
   else ok('나란히 보는 화면에는 쓰기 전 단추가 없다', !lay.before, lay.before);
   // 카메라를 확대하지 않는다: 휴대폰에서는 장면 전체, 넓은 화면(나란히)에서는 장면의 높이 전체
   const zoom = await page.evaluate(() => { const s = window.Live.stats(), c = document.getElementById('cvAfter'), b = c.getBoundingClientRect(); return { cam: [s.width, s.height], canvas: [c.width, c.height], shown: [Math.round(b.width), Math.round(b.height)] }; });

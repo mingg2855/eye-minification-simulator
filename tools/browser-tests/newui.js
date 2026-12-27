@@ -140,6 +140,15 @@ const cases = {
     ok('사진: 결과 한 문장', /^눈이 \d\.\d% 작아 보여요$/.test(v.line) && /달라 보여요 · 눈동자 11\.7 → \d+\.\d\smm/.test(v.sub), v.line + ' / ' + v.sub);
     ok('사진: 옆으로 넘치지 않는다', v.sw <= v.cw, { sw: v.sw, cw: v.cw });
     await page.screenshot({ path: 'out/nu_' + tag + '_1photo.png' });
+    // 둥근 단추: 올린 사진에서도 고른 안경의 정보가 뜨고, 돌아가기로 닫힌다
+    await page.click('#hudShot'); await page.waitForTimeout(400);
+    let sp = await page.evaluate(() => { const $ = id => document.getElementById(id), on = document.querySelector('#hudRail [aria-pressed="true"]'), p = on && window.Shop.byId(on.getAttribute('data-id'));
+      return { open: !$('shotPanel').hidden, name: $('shotName').textContent, want: p && p.brand + ' ' + p.model, back: $('shotBack').textContent, bottom: getComputedStyle($('hudBottom')).visibility }; });
+    ok('사진: 둥근 단추를 누르면 고른 안경 정보가 뜬다', sp.open && sp.name === sp.want && sp.back === '돌아가기' && sp.bottom === 'hidden', sp);
+    await page.screenshot({ path: 'out/nu_' + tag + '_1shot.png' });
+    await page.click('#shotBack'); await page.waitForTimeout(300);
+    sp = await page.evaluate(() => ({ open: !document.getElementById('shotPanel').hidden, bottom: getComputedStyle(document.getElementById('hudBottom')).visibility }));
+    ok('사진: 돌아가기를 누르면 원래 화면', !sp.open && sp.bottom === 'visible', sp);
     const first = v.rail;
     // 도수를 0으로: 도수 없음, 그대로
     const box = await page.locator('#hudSlide').boundingBox();

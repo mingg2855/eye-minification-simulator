@@ -46,6 +46,8 @@
   var geomRev = 0, loadToken = 0;
   var adjust = null;                   // 눈 위치 직접 맞추기 중일 때 { a, b, r, crop }
   var blinkTimer = null, saveTimer = null, saveNoteTimer = null, saver = null;
+  var INFO_KEY = 'eyeMinifSim.shopInfo', ADMIN_PW = '0000';   // 관리자 칸에서 고친 안경 정보(이 기기에만 저장)와 그 칸의 비밀번호(시연용 잠금)
+  var shopInfo = {}, shot = null;                              // shot: 찍은 뒤 화면이 떠 있는 동안 { t }. 그동안 카메라 그림은 멈춘다
   var real = null, realToken = 0, lastMeasure = null, clearArmed = null;   // 실제 안경과 비교: 안경 쓴 사진 { canvas, geom }
   var dirty = false, chartSig = '';
   var beforeCanvas = document.createElement('canvas'), afterCanvas = document.createElement('canvas');
@@ -478,6 +480,7 @@
     return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
   }
   function compose() {
+    if (shot && photo.kind === 'camera') return;      // 찍은 뒤 화면: 멈춘 그림을 새 장면으로 덮지 않는다
     var W = photo.canvas.width, H = photo.canvas.height, g = photo.geom;
     [beforeCanvas, afterCanvas].forEach(function (c) { if (c.width !== W || c.height !== H) { c.width = W; c.height = H; } });
     var bctx = beforeCanvas.getContext('2d'), actx = afterCanvas.getContext('2d');
@@ -1185,6 +1188,7 @@
   }
   function liveFrame(canvas, geom, info) {
     if (!live) return;
+    if (shot) return;                                 // 찍은 뒤 화면이 떠 있는 동안은 그림과 숫자를 멈춘다
     if (info.engine === 'failed') {
       stopCamera(); camFailed = true;
       setStatus('얼굴 인식 엔진을 불러오지 못했어요(처음 한 번은 인터넷이 필요해요). 사진을 올려서 볼 수 있어요.', 'warn');
@@ -1379,7 +1383,8 @@
     var innerW = W - 2 * M - 2 * pad;
     var pw = stacked ? innerW : Math.round((innerW - gap) / 2), ph = Math.round(pw * crop.h / crop.w);
     var photosH = stacked ? ph * 2 + gap : ph;
-    var printY = 212, printH = pad + photosH + capH, H = printY + printH + 196;
+    var goods = SIMPLE ? Goods.byId(sim.frame.id) : null, ginfo = goods ? infoOf(goods) : null, extra = ginfo ? 48 : 0;   // 새 화면: 제품명·가격 한 줄이 더 들어간다
+    var printY = 212, printH = pad + photosH + capH, H = printY + printH + 196 + extra;
     var cv = document.createElement('canvas');
     cv.width = W; cv.height = H;
     var ctx = cv.getContext('2d');
@@ -1451,8 +1456,14 @@
     ctx.fillText(note, tx, capY + 142);
 
     var by = printY + printH + 60;
-    var spec = tagText() + ' · ' + (SIMPLE ? simpleName(sim.frame) : sim.frame.name);
-    ctx.fillStyle = CARD.ink; fitFont(ctx, spec, '800', 30, W - 2 * M, 18);
+    if (ginfo) {
+      var prod = ginfo.name + (ginfo.price ? ' · ' + won(ginfo.price) : '');
+      ctx.fillStyle = CARD.ink; fitFont(ctx, prod, '800', 33, W - 2 * M, 18);
+      ctx.fillText(prod, M, by);
+      by += extra;
+    }
+    var spec = tagText() + ' · ' + (SIMPLE ? simpleName(sim.frame) + (goods ? ' ' + (goods.est ? '약 ' : '') + goods.A + '□' + goods.DBL : '') : sim.frame.name);
+    ctx.fillStyle = ginfo ? CARD.ink2 : CARD.ink; fitFont(ctx, spec, ginfo ? '700' : '800', ginfo ? 27 : 30, W - 2 * M, 18);
     ctx.fillText(spec, M, by);
     var more = '렌즈 가장자리 두께 ' + s.etMax.toFixed(1) + ' mm · 렌즈 무게 ' + s.mass.toFixed(1) + ' g · 렌즈와 눈 사이 ' + mmText(vdNow()) + ' mm';
     ctx.fillStyle = CARD.ink2; fitFont(ctx, more, '600', 25, W - 2 * M, 16);
@@ -1469,7 +1480,7 @@
   }
   function initSave() {
     var c = window.claude;
-    function show() { setHidden($('saveRow'), false); setHidden($('hudShot'), false); }
+    function show() { setHidden($('saveRow'), false); setHidden($('hudShot'), false); setHidden($('shotSave'), false); }
     if (c && typeof c.use === 'function') {
       Promise.resolve().then(function () { return c.use('downloads'); }).then(function (dl) {
         if (!dl || typeof dl.save !== 'function') return;
@@ -1489,10 +1500,10 @@
   function saveImage() {
     if (!saver || !sim || !photo || photo.detecting) return;
     function say(text) {
-      var note = $('saveNote');
-      note.textContent = text;
+      var note = $('saveNote'), note2 = $('shotNote');
+      note.textContent = text; note2.textContent = text;
       clearTimeout(saveNoteTimer);
-      saveNoteTimer = setTimeout(function () { note.textContent = ''; }, 4000);
+      saveNoteTimer = setTimeout(function () { note.textContent = ''; note2.textContent = ''; }, 4000);
     }
     try {
       var blob = canvasBlob(buildShareCanvas());
@@ -1971,9 +1982,10 @@
     var rail = $('hudRail');
     Goods.LIST.forEach(function (p) {
       var name = p.short || p.kind || p.brand + ' ' + p.model;
-      var pic = p.thumb ? h('img', { src: p.thumb, alt: '' }) : h('canvas', { width: '132', height: '66' });
+      var photoSrc = infoOf(p).photo;
+      var pic = photoSrc ? h('img', { src: photoSrc, alt: '' }) : h('canvas', { width: '132', height: '66' });
       rail.appendChild(h('button', { type: 'button', class: 'rail-btn rail-photo', 'data-id': p.id, 'data-name': name, 'aria-pressed': 'false', 'aria-label': name, title: name }, [pic]));
-      if (!p.thumb) Render.drawThumb(pic, Frames.byId(p.id), p.color);
+      if (!photoSrc) Render.drawThumb(pic, Frames.byId(p.id), p.color);
     });
   }
   function centerIn(rail, btn) {
@@ -2010,13 +2022,165 @@
     renderRecoLabel();
   }
 
+  /* ── 안경 정보(제품명·가격·사진)와 찍은 뒤 화면 ─────────────────────────── */
+  /* 제품명·가격·사진은 shop.js 의 값이 기본이고, 더보기의 관리자 칸에서 고친 것은 이 기기(브라우저)에만 저장한다.
+     사진은 고르는 줄과 찍은 뒤 화면에 보이는 것이고, 얼굴에 씌우는 그림(오려 낸 테)은 그대로다. */
+  function loadInfo() {
+    try { var o = JSON.parse(window.localStorage.getItem(INFO_KEY) || '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; }
+    catch (e) { return {}; }
+  }
+  function keepInfo() { try { window.localStorage.setItem(INFO_KEY, JSON.stringify(shopInfo)); return true; } catch (e) { return false; } }
+  function infoOf(p) {
+    var o = shopInfo[p.id] || {};
+    return {
+      name: typeof o.name === 'string' && o.name.trim() ? o.name.trim().slice(0, 40) : p.brand + ' ' + p.model,
+      price: o.price === '' ? null : (typeof o.price === 'number' && o.price > 0 && isFinite(o.price) ? o.price : p.price),   // '' 는 가격을 지운 것
+      photo: typeof o.photo === 'string' && o.photo.indexOf('data:image/') === 0 ? o.photo : (p.thumb || '')
+    };
+  }
+  function railPics() {
+    Array.prototype.forEach.call($('hudRail').children, function (b) {
+      var p = Goods.byId(b.getAttribute('data-id')), im = b.querySelector('img');
+      if (!p || !im) return;
+      var src = infoOf(p).photo;
+      if (src && im.getAttribute('src') !== src) im.setAttribute('src', src);
+    });
+  }
+  /* 찍은 뒤 화면: 가운데 둥근 단추를 누르면 그림이 멈추고, 아래 단추들이 있던 자리에 고른 안경의 사진·제품명·가격이 나온다 */
+  function shotFill() {
+    var frame = Frames.byId(state.frameId), p = Goods.byId(frame.id), info = p ? infoOf(p) : { name: frame.name, price: null, photo: '' };
+    var pic = $('shotPic');
+    if (info.photo) pic.setAttribute('src', info.photo);
+    setHidden(pic, !info.photo);
+    $('shotName').textContent = info.name;
+    var kind = p ? simpleName(frame) + ' · 크기 ' + (p.est ? '약 ' : '') + p.A + '□' + p.DBL : (frame.note || '');     // 치수가 적혀 있지 않아 어림한 테는 '약'
+    var rank = p ? $('hudRail').querySelector('[data-id="' + p.id + '"] em') : null;
+    if (rank && rank.textContent) kind += ' · 추천 ' + rank.textContent + '위';
+    $('shotKind').textContent = kind;
+    $('shotPrice').textContent = info.price ? won(info.price) : '';
+    var line = $('shotLine'), sub = $('heroPillMm').textContent, note = $('heroNote').textContent;
+    line.textContent = '';
+    line.appendChild(h('b', { text: tagText().replace(/ · 렌즈.*$/, '') + ' · ' + $('heroPillText').textContent }));
+    line.appendChild(h('small', { text: sub + (sub && note ? ' · ' : '') + note }));
+  }
+  function takeShot() {
+    if (shot || !sim || !photo || photo.detecting) return;
+    if (viewMode() === 'blink' && $('viewer').getAttribute('data-show') === 'before') { stopBlink(); toggleBlink(); }   // 안경을 쓴 모습으로 멈춘다
+    renderResults();
+    shot = { t: Date.now() };
+    document.documentElement.setAttribute('data-shot', '1');
+    shotFill();
+    $('shotNote').textContent = '';
+    setHidden($('shotSave'), !saver);
+    $('shotBack').textContent = live ? '다시 찍기' : '돌아가기';
+    setHidden($('shotPanel'), false);
+    try { $('shotBack').focus({ preventScroll: true }); } catch (e) { /* 초점을 못 옮겨도 된다 */ }
+  }
+  function endShot() {
+    if (!shot) return;
+    shot = null;
+    document.documentElement.removeAttribute('data-shot');
+    setHidden($('shotPanel'), true);
+    if (!live && photo) schedule();
+    try { $('hudShot').focus({ preventScroll: true }); } catch (e) { /* 위와 같다 */ }
+  }
+
+  /* 관리자 칸(더보기 안): 비밀번호를 넣으면 안경테마다 사진·제품명·가격을 고칠 수 있다. 시연용 잠금이라 비밀번호는 코드에 그대로 있다 */
+  var adminTimer = null, resetArmed = 0;
+  function adminSay(text) {
+    $('adminSay').textContent = text;
+    clearTimeout(adminTimer);
+    adminTimer = setTimeout(function () { $('adminSay').textContent = ''; }, 4000);
+  }
+  function adminKeep() {
+    adminSay(keepInfo() ? '저장했어요.' : '이 기기에는 저장하지 못했어요. 창을 닫으면 사라져요.');
+    railPics();
+    if (shot) shotFill();
+  }
+  function adminBuild() {
+    var list = $('adminList');
+    list.textContent = '';
+    Goods.LIST.forEach(function (p) {
+      var info = infoOf(p), pic = h('img', { class: 'admin-pic', alt: '' });
+      if (info.photo) pic.setAttribute('src', info.photo);
+      var name = h('input', { type: 'text', maxlength: '40', autocomplete: 'off', 'data-k': 'name', value: info.name });
+      var price = h('input', { type: 'text', inputmode: 'numeric', maxlength: '11', autocomplete: 'off', placeholder: '예: 270000', 'data-k': 'price', value: info.price ? String(info.price) : '' });
+      var file = h('input', { type: 'file', accept: 'image/*', 'data-k': 'photo', hidden: '' });
+      list.appendChild(h('div', { class: 'admin-item', 'data-id': p.id }, [pic, h('div', { class: 'admin-fields' }, [
+        h('b', { text: p.short || p.kind }),
+        h('label', null, ['제품명', name]),
+        h('label', null, ['가격(원)', price]),
+        h('label', { class: 'btn admin-file' }, ['사진 바꾸기', file])
+      ])]));
+    });
+  }
+  function adminPhoto(id, file, item) {            // 넣은 사진은 긴 변 720화소 JPEG 으로 줄여 저장한다
+    var url = URL.createObjectURL(file), im = new Image();
+    im.onload = function () {
+      var k = Math.min(1, 720 / Math.max(im.naturalWidth, im.naturalHeight, 1)), c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k));
+      var x = c.getContext('2d');
+      x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);      // 투명한 그림은 흰 바탕에
+      x.drawImage(im, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      (shopInfo[id] || (shopInfo[id] = {})).photo = c.toDataURL('image/jpeg', 0.82);
+      item.querySelector('.admin-pic').setAttribute('src', shopInfo[id].photo);
+      adminKeep();
+    };
+    im.onerror = function () { URL.revokeObjectURL(url); adminSay('사진을 읽지 못했어요.'); };
+    im.src = url;
+  }
+  function adminChange(e) {
+    var t = e.target, item = t.closest ? t.closest('.admin-item') : null;
+    if (!item) return;
+    var id = item.getAttribute('data-id'), p = Goods.byId(id), k = t.getAttribute('data-k'), o = shopInfo[id] || (shopInfo[id] = {});
+    if (k === 'name') {
+      var v = t.value.trim().slice(0, 40);
+      if (!v || v === p.brand + ' ' + p.model) delete o.name; else o.name = v;
+      t.value = infoOf(p).name;
+      adminKeep();
+    } else if (k === 'price') {
+      var d = t.value.replace(/[^\d]/g, '').slice(0, 9), n = d ? +d : 0;
+      if (n > 0 && n !== p.price) o.price = n;          // 기본값과 같으면 따로 두지 않는다
+      else if (n <= 0 && p.price) o.price = '';         // 적혀 있던 가격을 지운 것
+      else delete o.price;
+      t.value = n > 0 ? String(n) : '';
+      adminKeep();
+    } else if (k === 'photo' && t.files && t.files[0]) { adminPhoto(id, t.files[0], item); t.value = ''; }
+  }
+  function adminTry() {
+    var ok = $('adminPw').value === ADMIN_PW;
+    $('adminPw').value = '';
+    $('adminMsg').textContent = ok ? '' : '비밀번호가 달라요.';
+    if (!ok) return;
+    adminBuild();
+    setHidden($('adminLock'), true); setHidden($('adminBody'), false);
+  }
+  function adminLock() {
+    setHidden($('adminBody'), true); setHidden($('adminLock'), false);
+    $('adminList').textContent = ''; $('adminMsg').textContent = ''; $('adminPw').value = '';
+  }
+  function adminReset() {                          // 두 번 눌러야 지운다
+    var b = $('adminReset');
+    if (Date.now() - resetArmed > 4000) {
+      resetArmed = Date.now(); b.textContent = '한 번 더 누르면 지워요';
+      setTimeout(function () { b.textContent = '처음 값으로'; }, 4000);
+      return;
+    }
+    resetArmed = 0; b.textContent = '처음 값으로';
+    shopInfo = {};
+    adminBuild(); adminKeep();
+  }
+
   /* ── 새 화면의 단추 ─────────────────────────────────────────────────── */
+
   function sheetOpen() { return document.documentElement.getAttribute('data-sheet') === '1'; }
   function setSheet(on) {
     if (on) document.documentElement.setAttribute('data-sheet', '1'); else document.documentElement.removeAttribute('data-sheet');
     if (live) live.key = '';
     if (photo) { if ($('deep').open && on) renderDeep(); paint(); paintRanges(); }
     if (!on) railSync();                    // 닫혀 있던 동안 바뀐 테가 줄 가운데에 오게(휴대폰에서는 더보기가 줄을 가린다)
+    if (!on && SIMPLE) adminLock();         // 더보기를 닫으면 관리자 칸은 다시 잠근다
   }
   /* 오른쪽 도수 칸은 더보기 단추 아래에서 아래 단추 묶음(결과 한 줄부터) 위까지를 쓴다. 묶음의 높이는 화면과 내용에 따라 달라지므로 재서 넣고,
      돌려 세운 막대의 길이도 그 칸에 남은 높이에 맞춘다 */
@@ -2043,6 +2207,7 @@
     setHidden($('hudCam'), !(mine && camUsable()));
     $('hudCam').textContent = camStarting ? '카메라 켜는 중…' : '카메라 켜기';
     setHidden($('hudPhoto'), !mine);
+    $('hud').setAttribute('data-src', mine ? '1' : '0');       // 왼쪽 위에 단추가 있으면 결과 알약을 한 줄 아래로
     $('hudBefore').setAttribute('aria-pressed', String(before));
     $('hudBefore').querySelector('span').textContent = before ? '쓴 후 보기' : '쓰기 전';
   }
@@ -2062,13 +2227,23 @@
     tap('gateCam', startCamera);
     document.addEventListener('visibilitychange', camBack);
     tap('hudBefore', function () { stopBlink(); toggleBlink(); });
-    tap('hudShot', saveImage);
+    tap('hudShot', takeShot);
+    tap('shotBack', endShot);
+    tap('shotSave', saveImage);
+    tap('adminGo', adminTry);
+    $('adminPw').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); adminTry(); } });
+    tap('adminOff', adminLock);
+    tap('adminReset', adminReset);
+    $('adminList').addEventListener('change', adminChange);
     if (window.ResizeObserver) { var ro = new ResizeObserver(hudMeasure); ro.observe($('hudBottom')); ro.observe($('hudSlide').parentNode); }
     window.addEventListener('resize', hudMeasure);
     hudMeasure();
     tap('hudMore', function () { setSheet(true); });
     tap('sheetClose', function () { setSheet(false); });
-    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && sheetOpen()) setSheet(false); });
+    document.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape') return;
+      if (shot) endShot(); else if (sheetOpen()) setSheet(false);
+    });
     $('hudSlide').addEventListener('input', function (e) { stepRx('S', -(+e.target.value) - state.rx.R.S); });     // 막대: 위로 올릴수록 높은 도수(가로 막대를 돌려 세웠다)
     tap('hudMinus', function () { stepRx('S', -0.25); });
     tap('hudPlus', function () { stepRx('S', 0.25); });
@@ -2303,9 +2478,11 @@
   function start(saved) {
     state = sanitize(saved && saved.rx ? saved : loadLocal());
     if (!state.view.zoom) state.view.zoom = narrow() ? 'eyes' : 'face';
-    if (SIMPLE) {                                   // 비교 사진 칸을 화면 전체로 옮기고, 결과 한 줄은 아래 단추 묶음 위에 둔다
+    if (SIMPLE) {                                   // 비교 사진 칸을 화면 전체로 옮긴다
       $('screen').appendChild($('viewerCard'));
-      $('hudBottom').insertBefore($('verdict'), $('hudBottom').firstChild);
+      $('hud').insertBefore($('verdict'), $('hud').firstChild);       // 결과 한 줄은 맨 위 가운데의 작은 알약(12/28 아침: 아래 단추 묶음을 줄이느라 위로 올렸다)
+      setHidden($('hudShot'), false);                                // 찍기 단추는 늘 보인다(찍으면 안경 정보 화면. 저장은 그 안에서)
+      shopInfo = loadInfo();
       setHidden($('hud'), false);
       state.lensKey = DEFAULTS.lensKey;             // 굴절률 칸을 숨겼으므로 늘 1.60
       if (!Goods.byId(state.frameId)) { state.frameId = DEFAULTS.frameId; state.frameColor = Frames.byId(state.frameId).colors[0]; state.frameScale = 1; }   // 줄에는 매장 안경테만 있다
