@@ -32,12 +32,15 @@
     calib: {}
   };
 
-  /* 새 화면(사진이 화면을 가득 채우고 단추가 그 위에 뜬다)이 기본. 주소 끝에 ?ui=classic 을 붙이면 예전 화면 */
-  var SIMPLE = true;    // 전체 화면 카메라 방식의 새 화면    // 전체 화면 카메라 방식의 새 화면
+  /* 새 화면(카메라 영상이 화면을 가득 채우고 단추가 그 위에 뜬다)을 쓴다. 예전 화면의 코드는 남겨 두었고, 아래 값을 false로 바꾸면 그 화면이 나온다 */
+  var SIMPLE = true;
   document.documentElement.setAttribute('data-ui', SIMPLE ? 'simple' : 'classic');
 
   var state = clone(DEFAULTS);
   var photo = null;                    // { canvas, geom, kind('sample'|'user'|'camera'), irisMmPerPx, guess, detecting, flip }
+  var framePicked = false;             // 이번에 들어와서 안경테를 직접 골랐는지(고른 뒤로는 추천이 테를 바꾸지 않는다)
+  var camAuto = false, camResume = false, camBlocked = false, camFailed = false;   // 시작하자마자 켜려는 중 / 화면을 떠나 꺼져서 돌아오면 다시 켤지 / 카메라를 내주지 않는 곳 / 켜다가 실패
+  var statusNow = '';                  // 지금 띄운 안내 문구(카메라를 못 켰을 때의 화면에도 쓴다)
   var live = null, camStarting = false; // 카메라가 켜져 있는 동안 { prev, crop, follow, key, seen, lastDom, tPrev, said }
   var sim = null, tableRows = null;
   var geomRev = 0, loadToken = 0;
@@ -511,6 +514,7 @@
     if (off <= 15) return '난시: 가로 ' + fmtChange(s.minifH) + ' · 세로 ' + fmtChange(s.minifV);
     return '난시: 축(' + e.rx.axis + '°) 방향 ' + fmtChange(1 - e.mag.Ma) + ' · 직각 방향 ' + fmtChange(1 - e.mag.Mp);
   }
+  var DEGREE = ['차이가 거의 없어요', '거의 티가 안 나요', '살짝 달라 보여요', '눈에 띄게 달라 보여요', '차이가 큰 편이에요'];   // 새 화면의 결과 아래 줄(Sim.verdict의 단계 0~4)
   function renderResults() {
     var s = sim.summary;
     $('heroValue').textContent = fmtChange(s.minif);
@@ -521,8 +525,22 @@
     var v = Sim.verdict(s.minif), box = $('verdict');
     $('heroPill').setAttribute('data-level', String(v.level));
     var pct = Math.abs(s.minif * 100).toFixed(1) + '%';
-    $('heroPillText').textContent = !SIMPLE ? v.text : (Math.abs(s.minif) < 0.0005 ? '눈 크기가 그대로예요' : '눈이 ' + pct + (s.minif > 0 ? ' 작아 보여요' : ' 커 보여요'));
-    $('heroPillMm').textContent = '눈동자 ' + IRIS_MM.toFixed(1) + ' → ' + (IRIS_MM * (1 - s.minif)).toFixed(1) + '\u00a0mm';
+    var irisLine = '눈동자 ' + IRIS_MM.toFixed(1) + ' → ' + (IRIS_MM * (1 - s.minif)).toFixed(1) + '\u00a0mm';
+    if (!SIMPLE) { $('heroPillText').textContent = v.text; $('heroPillMm').textContent = irisLine; }
+    else {                                          // 새 화면: "눈이 5.4% 작아 보여요"에서 숫자만 크게, 아래 줄에 어느 정도인지
+      var flat = v.level === 0, pill = $('heroPillText'), pillKey = flat ? '0' : pct + (s.minif > 0 ? '-' : '+');     // 0.2%가 안 되면(도수가 거의 없으면) 숫자 대신 그대로라고만 한다
+      if (pill.getAttribute('data-key') !== pillKey) {
+        pill.setAttribute('data-key', pillKey);
+        pill.textContent = '';
+        if (flat) pill.appendChild(document.createTextNode('눈 크기가 거의 그대로예요'));
+        else {
+          pill.appendChild(document.createTextNode('눈이 '));
+          pill.appendChild(h('b', { text: pct }));
+          pill.appendChild(document.createTextNode(s.minif > 0 ? ' 작아 보여요' : ' 커 보여요'));
+        }
+      }
+      $('heroPillMm').textContent = (flat ? '' : DEGREE[v.level] + ' · ') + irisLine;
+    }
     $('sizeAfter').style.width = clamp((1 - s.minif) * 100, 0, 100).toFixed(2) + '%';   // 막대 끝의 분홍만큼 작아짐
     if (box.getAttribute('data-level') !== String(v.level)) {
       box.setAttribute('data-level', String(v.level));
@@ -814,10 +832,12 @@
     s.textContent = text;
     if (tone) s.setAttribute('data-tone', tone); else s.removeAttribute('data-tone');
     $('hudStatus').textContent = text;              // 새 화면에서는 사진 위에 띄운다
+    statusNow = text || '';
+    gateSync();
   }
   function setNow(text) { $('photoNow').textContent = text; }
   var BUSY_TEXT = '얼굴을 찾는 중…';
-  function photoLabel() { return photo && photo.kind === 'user' ? '내 사진' : (photo && photo.kind === 'camera' ? '카메라' : '예시 얼굴'); }
+  function photoLabel() { return photo && photo.kind === 'user' ? '내 사진' : (photo && photo.kind === 'camera' ? '카메라' : (SIMPLE ? '사진 없음' : '예시 얼굴')); }
   function setPhoto(canvas, geom, kind, flags) {
     if (photo && photo.canvas !== canvas) Render.forgetSource(photo.canvas);
     photo = { canvas: canvas, geom: geom, kind: kind, irisMmPerPx: geom.mmPerPx, guess: !!(flags && flags.guess), detecting: !!(flags && flags.detecting), flip: !!(flags && flags.flip) };
@@ -827,9 +847,10 @@
     setHidden($('busyChip'), !photo.detecting);
     setHidden($('btnAdjust'), kind !== 'user' || photo.detecting);     // 눈 위치 맞추기는 내 사진일 때만
     $('viewer').setAttribute('data-busy', photo.detecting ? '1' : '0');
-    toneReset(); hudSync();
+    toneReset(); hudSync(); gateSync();
     schedule();
   }
+  /* 새 화면에서는 예시 얼굴을 화면에 내보내지 않는다. 카메라나 사진이 오기 전까지 계산이 돌 자리만 채워 둔다(그동안은 gate 화면이 덮는다) */
   function useSample() {
     endLive();
     loadToken++;
@@ -838,7 +859,7 @@
     var c = document.createElement('canvas');
     SampleFace.draw(c);
     setPhoto(c, FaceDetect.finalize(SampleFace.geometry()), 'sample');
-    setStatus(''); setNow('예시 얼굴');
+    setStatus(''); setNow(photoLabel());
   }
   function decodeViaImg(file) {
     return new Promise(function (resolve, reject) {
@@ -882,10 +903,8 @@
   }
   async function handleFile(file) {
     if (!file) return;
-    if (live) stopCamera();                 // 카메라를 보던 중이면 끄고(전에 보던 사진으로 돌아간 뒤) 새 사진을 연다
     var token = ++loadToken;
-    exitAdjust();
-    clearReal();
+    if (!live) { exitAdjust(); clearReal(); }
     setStatus(''); setNow('여는 중…');
     var bmp;
     function unreadable() { setNow(photoLabel()); setStatus('이 파일은 열 수 없어요. JPG나 PNG 사진으로 올려 주세요.', 'warn'); }
@@ -894,6 +913,12 @@
     if (token !== loadToken) return;
     var bw = bmp.naturalWidth || bmp.width, bh = bmp.naturalHeight || bmp.height;
     if (!(bw > 0 && bh > 0)) { unreadable(); return; }
+    if (live) {                             // 카메라를 보던 중이면 사진을 다 연 지금 끈다(전에 보던 사진으로 돌아가지 않고 바로 새 사진으로)
+      var was = endLive();
+      camFailed = false; camResume = false;
+      if (was && was.prev && was.prev.canvas !== photo.canvas) Render.forgetSource(was.prev.canvas);
+      clearReal();
+    }
     await usePicture(bmp, bw, bh, token, false);
   }
   /* 원본 그림(파일에서 푼 것, 또는 카메라에서 찍은 장면)을 내 사진으로 쓴다. flip: 좌우가 뒤집힌 그림인지 */
@@ -942,28 +967,57 @@
   var CAM_ASK_KEY = 'eyeMinifSim.camAsk', camAsked = false;
   function camSupported() { return !!(Live && Live.supported()); }
   function camButton(on) {                   // 카메라를 쓸 수 있는 곳에서는 카메라가 첫 번째 단추
-    setHidden($('btnCam'), !on); setHidden($('hudCam'), !on);
+    setHidden($('btnCam'), !on || (SIMPLE && !!live));
+    if (!SIMPLE) setHidden($('hudCam'), !on);
     $('photoRow').classList.toggle('has-cam', on);
     $('btnUpload').classList.toggle('btn-primary', !on);
   }
+  function camUsable() { return camSupported() && !camBlocked; }
   /* 카메라를 아예 내주지 않는 곳(휴대폰 앱 등)이라고 화면이 알려 주면 단추를 감춘다. 알 수 없으면 그대로 둔다 */
+  function camBlock() {
+    if (live || camStarting) return;
+    camBlocked = true; camAuto = false;
+    camButton(false); hudSync(); gateSync();
+  }
   function camCheck() {
     var c = window.claude;
     if (!c || typeof c.use !== 'function') return;
     Promise.resolve().then(function () { return c.use('permissions'); }).then(function (p) {
       return p && typeof p.state === 'function' ? p.state('camera') : null;
     }).then(function (s) {
-      if (s === 'unavailable' && !live && !camStarting) camButton(false);
+      if (s === 'unavailable') camBlock();
     }).catch(function () { /* 알 수 없으면 단추를 둔다. 눌렀을 때 안 되면 그때 알려 준다 */ });
+  }
+  /* 새 화면: 들어오자마자 카메라를 켠다. 카메라를 내주지 않는 곳인지 먼저 물어보고(답이 늦으면 그냥 켜 본다), 아니면 바로 켠다 */
+  function autoCamera() {
+    var c = window.claude, settled = false, wait = null;
+    function go() {
+      if (settled) return;
+      settled = true; clearTimeout(wait);
+      camAuto = false;
+      startCamera();
+      gateSync();
+    }
+    bootNote('카메라를 준비하고 있어요');
+    if (!c || typeof c.use !== 'function') { go(); return; }
+    wait = setTimeout(go, 1500);
+    Promise.resolve().then(function () { return c.use('permissions'); }).then(function (p) {
+      return p && typeof p.state === 'function' ? p.state('camera') : null;
+    }).then(function (st) {
+      if (st !== 'unavailable') { go(); return; }
+      settled = true; clearTimeout(wait);
+      camBlock();
+    }, go);
   }
   function camFlag(on) {
     try { if (on) window.localStorage.setItem(CAM_ASK_KEY, String(Date.now())); else window.localStorage.removeItem(CAM_ASK_KEY); } catch (e) { /* 없어도 동작한다 */ }
   }
   function camUI(on) {
-    setHidden($('photoRow'), on); setHidden($('camRow'), !on);
+    setHidden($('photoRow'), on && !SIMPLE); setHidden($('camRow'), !on);     // 새 화면의 더보기에서는 카메라를 보는 중에도 사진을 올릴 수 있게 둔다
+    if (SIMPLE) setHidden($('btnCam'), on || !camUsable());
     setHidden($('liveChip'), !on);
     if (on) { setHidden($('sampleChip'), true); setHidden($('btnAdjust'), true); }
-    hudSync();
+    hudSync(); gateSync();
   }
   /* 다른 앱 안에서 열린 화면(카카오톡 등)인지. 이런 곳은 허용해도 카메라가 안 켜지거나 응답이 없는 일이 있다 */
   function inAppName() {
@@ -978,6 +1032,7 @@
   function onClaude() { return !!(window.claude && typeof window.claude.use === 'function'); }
   function camErrorText(err) {
     var name = err && err.name, app = inAppName();
+    if (err && err.stage === 'play') return '아래 단추를 누르면 카메라가 켜져요.';          // 허용은 됐는데 브라우저가 단추를 누른 뒤에만 영상을 틀어 주는 경우
     if (name === 'NotFoundError' || name === 'OverconstrainedError' || name === 'DevicesNotFoundError') return '카메라를 찾지 못했어요. 사진을 올려서 볼 수 있어요.';
     if (name === 'NotReadableError' || name === 'TrackStartError') return '카메라를 열지 못했어요. 다른 앱이 카메라를 쓰고 있는지 확인해 주세요.';
     if ((name === 'NotAllowedError' || name === 'SecurityError') && app) return inAppHint(app);
@@ -989,36 +1044,42 @@
   }
   async function startCamera() {
     if (live || camStarting || !camSupported()) return;
-    camStarting = true;
+    camStarting = true; camAuto = false; camFailed = false; camResume = false;
     var token = ++loadToken, prev = photo;
     exitAdjust();
     setStatus(''); setNow('카메라 켜는 중…');
-    camFlag(true);                           // 허용 창에서 허용하면 화면이 새로 열리는 곳이 있다. 그때 한 번 더 누르라고 알려 주려고 적어 둔다
+    hudSync();
+    camFlag(true);                           // 허용 창에서 허용하면 화면이 새로 열리는 곳이 있다. 그때 다시 켜려고 적어 둔다
     var slow = setTimeout(function () {      // 한참 응답이 없으면(허용 창을 못 봤거나, 앱 안 브라우저가 답을 안 주는 경우) 무엇을 하면 되는지 알려 준다
       if (!camStarting || token !== loadToken) return;
       var app = inAppName();
       setStatus(app ? inAppHint(app) : '카메라를 써도 되는지 묻는 창이 보이면 허용을 눌러 주세요.');
     }, 7000);
+    var ask = setTimeout(function () {       // 로딩 화면에서 기다리는 중이면 거기에도 알려 준다
+      if (camStarting && token === loadToken) bootNote('카메라 허용을 눌러 주세요 · 영상은 내 기기에서만 써요');
+    }, 1200);
     try {
       await Live.start({ onFrame: liveFrame, onEnd: liveEnded });
     } catch (err) {
-      clearTimeout(slow);
+      clearTimeout(slow); clearTimeout(ask);
       var refused = err && (err.name === 'NotAllowedError' || err.name === 'SecurityError');
       camStarting = false;
       if (!refused || camAsked) camFlag(false);                 // 처음 거절된 것이면 적어 둔 채로 둔다(허용 뒤 새로 열린 화면에서 안내하려고)
-      if (token === loadToken) { setNow(photoLabel()); setStatus(camErrorText(err), 'warn'); }
+      if (token === loadToken) { camFailed = true; setNow(photoLabel()); setStatus(camErrorText(err), 'warn'); }
       if (refused) camAsked = true;
+      hudSync(); gateSync();
       return;
     }
-    clearTimeout(slow);
+    clearTimeout(slow); clearTimeout(ask);
     camStarting = false; camFlag(false);
-    if (token !== loadToken) { Live.stop(); return; }          // 켜지는 사이에 다른 사진을 골랐다
-    live = { prev: prev, crop: null, follow: false, key: '', seen: 0, lastDom: 0, tPrev: 0, said: null, pd: 0, vd: 0, zoom: 'face', mode: narrow() ? 'blink' : state.view.mode };
+    if (token !== loadToken) { Live.stop(); hudSync(); gateSync(); return; }          // 켜지는 사이에 다른 사진을 골랐다
+    live = { prev: prev, crop: null, follow: false, key: '', seen: 0, lastDom: 0, tPrev: 0, said: null, pd: 0, vd: 0, ready: 0, t0: 0, zoom: 'face', mode: narrow() ? 'blink' : state.view.mode };
     stopBlink(); $('viewer').setAttribute('data-show', 'after');
     toneReset();
     camUI(true); applyView();
     setNow('카메라'); setStatus('');
-    if (!twoColumns() && $('viewerCard').scrollIntoView) $('viewerCard').scrollIntoView({ block: 'nearest' });
+    bootNote('얼굴 인식을 준비하고 있어요');
+    if (!SIMPLE && !twoColumns() && $('viewerCard').scrollIntoView) $('viewerCard').scrollIntoView({ block: 'nearest' });
   }
   /* 카메라를 끄고 단추들을 사진 모드로 돌려놓는다. 무엇을 보여 줄지는 부른 쪽이 정한다 */
   function endLive() {
@@ -1036,14 +1097,15 @@
       photo = prev; geomRev++;
       setHidden($('sampleChip'), true); setHidden($('btnAdjust'), false);
       setNow('내 사진');
-      toneReset(); hudSync();
+      toneReset(); hudSync(); gateSync();
       schedule();
     } else useSample();
   }
-  function stopCamera() {                    // 끄기 단추: 켜기 전에 보던 사진으로 돌아간다
+  function stopCamera() {                    // 끄기 단추: 켜기 전에 보던 사진으로 돌아간다(새 화면에서 보던 사진이 없으면 '카메라가 꺼져 있어요' 화면)
     var was = endLive();
     if (!was) return;
     loadToken++;
+    camFailed = false; camResume = false;
     restorePhoto(was.prev);
     setStatus('');
   }
@@ -1052,8 +1114,14 @@
     if (!was) return;
     loadToken++;
     restorePhoto(was.prev);
+    if (SIMPLE && (reason === 'hidden' || document.hidden)) camResume = true;     // 새 화면: 돌아오면 다시 켠다
     if (reason === 'hidden') setStatus('화면을 떠나서 카메라를 껐어요.');
     else setStatus('카메라 연결이 끊겼어요.', 'warn');
+  }
+  function camBack() {                       // 화면으로 돌아왔을 때
+    if (!SIMPLE || document.hidden || !camResume) return;
+    camResume = false;
+    if (!live && !camStarting) startCamera();
   }
   function shootCamera() {                   // 지금 장면을 내 사진으로(저장하거나 실제 안경과 비교할 때)
     if (!live) return;
@@ -1092,17 +1160,20 @@
   function liveFrame(canvas, geom, info) {
     if (!live) return;
     if (info.engine === 'failed') {
-      stopCamera();
+      stopCamera(); camFailed = true;
       setStatus('얼굴 인식 엔진을 불러오지 못했어요(처음 한 번은 인터넷이 필요해요). 사진을 올려서 볼 수 있어요.', 'warn');
       return;
     }
     var W = canvas.width, H = canvas.height;
+    if (!live.t0) live.t0 = info.t;
     if (!photo || photo.kind !== 'camera' || photo.canvas !== canvas) {
       var g0 = FaceDetect.guessGeometry(W, H);
       photo = { canvas: canvas, geom: g0, kind: 'camera', irisMmPerPx: g0.mmPerPx, guess: false, detecting: true, flip: true };
       $('viewer').setAttribute('data-busy', '0');
+      gateSync();
     }
     if (geom) {
+      if (SIMPLE && live.seen && info.t - live.seen > 4000) toneReset();     // 한참 얼굴이 없었으면 다른 사람일 수 있다. 얼굴 색을 다시 재서 줄을 다시 세운다
       /* 한 사람의 두 눈 사이 거리는 변하지 않는다. 장면마다 조금씩 다르게 재어지는 값을 그대로 쓰면 두께·무게 숫자가 0.1씩 흔들리므로,
          숫자 계산에는 붙잡아 둔 값을 쓰고(0.5 mm 넘게 벗어날 때만 바꾼다), 그림의 축척은 장면마다 잰 대로 부드럽게 따라간다. */
       var pd = geom.pdPx * geom.mmPerPx;
@@ -1115,6 +1186,11 @@
     }
     geomRev++;
     liveSay(info.engine !== 'ready' ? '얼굴 인식 준비 중…' : (photo.detecting ? '얼굴을 화면 가운데에 비춰 주세요' : ''));
+    if (!bootOver) {                                            // 로딩 화면: 얼굴에 어울리는 테까지 골랐거나, 엔진이 준비되고도 한동안 얼굴이 없으면 걷는다
+      if (info.engine === 'ready' && !live.ready) { live.ready = info.t; bootNote('얼굴을 찾고 있어요'); }
+      var waited = live.ready ? info.t - live.ready : 0;
+      if ((!photo.detecting && tone && tone.res) || waited > 4500 || (photo.detecting && waited > 2500)) bootDone();
+    }
     var dt = live.tPrev ? clamp((info.t - live.tPrev) / 1000, 0.001, 0.2) : 0.033;
     live.tPrev = info.t;
     if (photo.detecting) { liveCrop(dt); compose(); paint(); return; }
@@ -1126,7 +1202,11 @@
     sim = Sim.compute(S(), photo.geom);
     liveCrop(dt);
     compose(); paint();
-    if (wantTone()) { if (!tone) tone = { list: [], t: 0, res: null }; toneFeed(canvas, info); }
+    if (wantTone()) {
+      if (!tone) tone = { list: [], fw: [], t: 0, res: null };
+      toneFeed(canvas, info);
+      if (SIMPLE && !tone.res && !tone.hinted) { tone.hinted = true; renderReco(); }     // '찾는 중' 한 줄
+    }
     if (info.t - live.lastDom > 1000) {                         // 숫자 칸은 가끔만(도수 등을 바꾸면 update()가 바로 고친다)
       live.lastDom = info.t;
       renderResults(); renderOutputs(); renderLensThickness();
@@ -1680,28 +1760,34 @@
 
   /* ── 퍼스널컬러와 안경 추천 ────────────────────────────────────────────
    * 얼굴 색을 재서(tone.js) 계절을 어림하고, 실제 안경테 목록(catalog.js)에서 색·크기·렌즈 두께가 맞는 것을 고른다. */
-  var tone = null, toneAsked = false, railTab = 'shop', recoSig = '', recoRows = null;
+  var tone = null, toneAsked = false, recoSig = '', recoRows = null, rankTimer = null, autoPick = false;
+  var toneKeep = null;                 // 카메라에서 지난번에 잰 결과. 다시 쟀을 때 값이 거의 같으면(같은 사람이면) 그대로 써서, 경계에 있는 얼굴의 추천이 오락가락하지 않게 한다
   var Goods = (typeof Shop !== 'undefined' && Shop.LIST.length) ? Shop : Catalog;     // 추천할 상품: 매장 안경테
-  function wantTone() { return SIMPLE ? railTab === 'reco' : toneAsked; }
-  function toneReset() { tone = null; recoSig = ''; if (wantTone()) renderReco(); }
+  function wantTone() { return SIMPLE || toneAsked; }                // 새 화면에서는 묻지 않고 늘 잰다
+  function toneReset() { tone = null; recoSig = ''; clearTimeout(rankTimer); rankTimer = null; if (wantTone()) renderReco(); }
+  function median(list) { var a = list.slice().sort(function (x, y) { return x - y; }); return a.length ? a[a.length >> 1] : 0; }
   function toneStart() {
     if (!photo) return;
-    if (photo.kind === 'camera') { tone = { list: [], t: 0, res: null }; renderReco(); return; }
-    if (photo.detecting || !photo.geom.mesh) { tone = null; renderReco(); return; }
-    var res = Tone.classify(Tone.measure(photo.canvas, photo.geom));      // 보정하지 않은 원래 사진에서 잰다
-    tone = res ? { list: null, res: res } : null;
-    recoSig = ''; renderReco();
+    if (photo.kind === 'camera') { tone = { list: [], fw: [], t: 0, res: null }; renderReco(); return; }
+    var res = ((SIMPLE && photo.kind === 'sample') || photo.detecting || !photo.geom.mesh) ? null : Tone.classify(Tone.measure(photo.canvas, photo.geom));      // 보정하지 않은 원래 사진에서 잰다
+    tone = { list: null, res: res, faceW: res ? faceWidthMm() : 0 };                  // 못 쟀어도 적어 둔다(값을 바꿀 때마다 다시 재지 않게)
+    recoSig = ''; autoPick = !!res; renderReco();
   }
-  /* 카메라: 0.14초마다 한 번씩 여섯 번 재서 가운데값을 쓴다 */
+  /* 카메라: 0.14초마다 한 번씩 여섯 번 재서 가운데값을 쓴다(얼굴 폭도 같이).
+     카메라가 막 켜진 1초 동안은 밝기와 색을 맞추는 중이라 재지 않는다 */
   function toneFeed(canvas, info) {
     if (!tone || tone.res || !tone.list || info.predicted || info.t - tone.t < 140 || !photo.geom.mesh) return;
+    if (live && info.t - live.t0 < 1000) return;
     tone.t = info.t;
     var f = Tone.measure(canvas, photo.geom);
-    if (f) tone.list.push(f);
+    if (f) { tone.list.push(f); tone.fw.push(faceWidthMm()); }
     if (tone.list.length >= 6) {
       var res = Tone.classify(Tone.merge(tone.list));
-      if (res) { tone.res = res; tone.list = null; recoSig = ''; renderReco(); }
-      else tone.list = [];
+      if (res) {
+        if (toneKeep && Math.abs(res.warm - toneKeep.warm) < 0.3 && Math.abs(res.light - toneKeep.light) < 0.3) res = toneKeep; else toneKeep = res;
+        tone.res = res; tone.faceW = median(tone.fw); tone.list = null; recoSig = ''; autoPick = true; renderReco();
+      }
+      else { tone.list = []; tone.fw = []; }
     }
   }
   function faceWidthMm() {
@@ -1709,7 +1795,7 @@
     return Math.hypot(g.templeR.x - g.templeL.x, g.templeR.y - g.templeL.y) * g.mmPerPx;
   }
   function recoCompute() {
-    var g = photo.geom, faceW = faceWidthMm(), se = meanSE(), st = S();
+    var g = photo.geom, faceW = (tone && tone.faceW) || faceWidthMm(), se = meanSE(), st = S();
     var items = Goods.LIST.map(function (p) {
       var et = null;
       if (Math.abs(se) >= 0.75) {
@@ -1728,15 +1814,29 @@
     });
     return out;
   }
+  function recoSigNow() {
+    return SIMPLE ? [tone.res.key, JSON.stringify(state.rx), state.opts.bevel].join('|')       // 카메라에서 얼굴 폭 어림이 조금씩 흔들려도 줄 순서는 그대로 둔다
+      : [tone.res.key, state.lensKey, JSON.stringify(state.rx), vdNow(), Math.round(faceWidthMm() / 2), state.opts.bevel].join('|');
+  }
   function recoMaybe() {
     if (!tone || !tone.res || !sim || !photo || photo.detecting) return;
-    var sig = [tone.res.key, state.lensKey, JSON.stringify(state.rx), vdNow(), Math.round(faceWidthMm() / 2), state.opts.bevel].join('|');
+    var sig = recoSigNow();
     if (sig === recoSig) return;
+    if (SIMPLE && recoRows) {                // 도수를 바꾸는 동안에는 줄을 건드리지 않고, 손을 떼고 조금 뒤에 다시 세운다
+      clearTimeout(rankTimer);
+      rankTimer = setTimeout(function () {
+        rankTimer = null;
+        if (!tone || !tone.res || !sim || !photo || photo.detecting) return;
+        renderReco();
+      }, 500);
+      return;
+    }
     recoSig = sig;
     renderReco();
   }
   function won(v) { return String(Math.round(v)).replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '원'; }
   function renderReco() {
+    if (SIMPLE) { renderRank(); return; }
     var line = $('toneLine'), rail = $('recoRail');
     line.textContent = '';
     if (!tone || !tone.res || !sim || !photo || photo.detecting) {
@@ -1765,6 +1865,45 @@
     });
     renderRecoLabel();
   }
+  /* 새 화면: 추천 칸을 따로 두지 않는다. 매장 안경테 줄을 얼굴에 어울리는 순서로 세우고 1~3위에 번호를 붙인다.
+     얼굴 색을 새로 잰 직후에는(이번에 테를 직접 고른 적이 없으면) 1위를 씌워 준다 */
+  function renderRank() {
+    var line = $('hudTone'), rail = $('hudRail');
+    line.textContent = '';
+    Array.prototype.forEach.call(rail.children, function (b) {
+      var badge = b.querySelector('em');
+      if (badge) b.removeChild(badge);
+      b.setAttribute('aria-label', b.getAttribute('data-name'));
+    });
+    if (!tone || !tone.res || !sim || !photo || photo.detecting) {
+      recoRows = null;
+      if (photo && photo.kind === 'camera' && !photo.detecting && tone && tone.list) line.appendChild(h('span', { text: '어울리는 안경테를 찾는 중…' }));
+      railSync();
+      return;
+    }
+    var r = tone.res, names = { skin: '피부', brow: '눈썹', iris: '눈동자' };
+    ['skin', 'brow', 'iris'].forEach(function (k) {
+      var f = r.features[k];
+      if (f) line.appendChild(h('i', { class: 'dot', style: 'background:' + f.hex, title: names[k] + ' 색' }));
+    });
+    line.appendChild(h('b', { text: r.name }));
+    line.appendChild(h('span', { text: '톤에 어울리는 순서예요' }));
+    recoRows = recoCompute();
+    recoSig = recoSigNow();
+    var order = [];
+    recoRows.forEach(function (row, i) {
+      var b = rail.querySelector('[data-id="' + row.id + '"]');
+      if (!b) return;
+      order.push(b);
+      if (i < 3) { b.appendChild(h('em', { text: String(i + 1), 'aria-hidden': 'true' })); b.setAttribute('aria-label', b.getAttribute('data-name') + ', 추천 ' + (i + 1) + '위'); }
+    });
+    Array.prototype.forEach.call(rail.children, function (b) { if (order.indexOf(b) < 0) order.push(b); });
+    if (!order.every(function (b, i) { return rail.children[i] === b; })) order.forEach(function (b) { rail.appendChild(b); });
+    var top = autoPick && !framePicked && recoRows.length ? Goods.byId(recoRows[0].id) : null;
+    autoPick = false;
+    if (top && top.id !== state.frameId) pickFrame(top.id, top.color);       // 줄 표시(railSync)까지 같이 고친다
+    else railSync();
+  }
   function renderRecoLabel() {
     var label = $('recoLabel'), p = Goods.byId(state.frameId), row = null;
     label.textContent = '';
@@ -1787,15 +1926,13 @@
     if (f.product) { state.frameScale = 1; $('frameSize').value = '1'; }     // 실제 상품은 표의 치수 그대로
     buildSwatches(); drawThumbs(); railSync(); schedule();
   }
-  function buildRail() {
+  function buildRail() {                     // 매장 안경테만. 기본 모양은 더보기의 안경테 칸에 있다
     var rail = $('hudRail');
-    if (typeof Shop !== 'undefined') Shop.LIST.forEach(function (p) {
+    Goods.LIST.forEach(function (p) {
       var name = p.brand + ' ' + p.model;
-      rail.appendChild(h('button', { type: 'button', class: 'rail-btn rail-photo', 'data-id': p.id, 'data-set': 'shop', 'aria-pressed': 'false', 'aria-label': name, title: name }, [h('img', { src: p.thumb, alt: '' })]));
-    });
-    Frames.LIST.forEach(function (f) {
-      var cv = h('canvas', { width: '132', height: '66' });
-      rail.appendChild(h('button', { type: 'button', class: 'rail-btn', 'data-id': f.id, 'data-set': 'base', 'aria-pressed': 'false', 'aria-label': f.name, title: f.name }, [cv]));
+      var pic = p.thumb ? h('img', { src: p.thumb, alt: '' }) : h('canvas', { width: '132', height: '66' });
+      rail.appendChild(h('button', { type: 'button', class: 'rail-btn rail-photo', 'data-id': p.id, 'data-name': name, 'aria-pressed': 'false', 'aria-label': name, title: name }, [pic]));
+      if (!p.thumb) Render.drawThumb(pic, Frames.byId(p.id), p.color);
     });
   }
   function centerIn(rail, btn) {
@@ -1805,27 +1942,34 @@
     if (rail.scrollTo) rail.scrollTo({ left: left, behavior: calmMotion() ? 'auto' : 'smooth' }); else rail.scrollLeft = left;
   }
   function railSync() {
-    var frame = Frames.byId(state.frameId), onBtn = null;
+    var frame = Frames.byId(state.frameId), onBtn = null, row = null, place = 0;
     Array.prototype.forEach.call($('hudRail').children, function (b) {
-      var f = Frames.byId(b.getAttribute('data-id')), on = f.id === state.frameId;
+      var on = b.getAttribute('data-id') === state.frameId;
       b.setAttribute('aria-pressed', String(on));
-      setHidden(b, railTab !== 'reco' && b.getAttribute('data-set') !== railTab);
-      var cv = b.querySelector('canvas');
-      if (cv) Render.drawThumb(cv, f, on ? state.frameColor : f.colors[0]);
-      if (on && !b.hasAttribute('hidden')) onBtn = b;
+      if (on) onBtn = b;
     });
-    var sp = frame.shop && typeof Shop !== 'undefined' ? Shop.byId(frame.id) : null;
-    $('hudLabel').textContent = sp ? sp.brand + ' ' + sp.model : (frame.product ? '' : frame.name);
-    $('hudInfo').textContent = sp ? [sp.kind, sp.A + '□' + sp.DBL + (sp.est ? ' 어림' : ''), sp.price ? won(sp.price) : ''].filter(Boolean).join(' · ') : '';
-    var row = $('hudColors');
-    row.textContent = '';
+    (recoRows || []).forEach(function (r, i) { if (r.id === frame.id) { row = r; place = i + 1; } });
+    var p = Goods.byId(frame.id), bits = [];
+    $('hudLabel').textContent = p ? p.brand + ' ' + p.model : frame.name;
+    if (p) {
+      if (row) {
+        if (place <= 3) bits.push('추천 ' + place + '위');
+        if (row.color >= 0.8) bits.push('색이 어울려요');
+        bits.push(row.fit === 'good' ? '폭이 맞아요' : (row.fit === 'wide' ? '폭이 조금 넓어요' : '폭이 조금 좁아요'));
+      } else if (p.kind) bits.push(p.kind);
+      if (p.price) bits.push(won(p.price));
+    }
+    $('hudInfo').textContent = bits.join(' · ');
+    var colors = $('hudColors');
+    colors.textContent = '';
     if (!frame.product) frame.colors.forEach(function (key) {
       var c = Frames.COLORS[key];
       var b = h('button', { type: 'button', class: 'swatch', 'data-color': key, 'aria-label': c.name, title: c.name, 'aria-pressed': String(key === state.frameColor) });
       b.style.background = swatchCss(c);
-      row.appendChild(b);
+      colors.appendChild(b);
     });
     centerIn($('hudRail'), onBtn);
+    if (SIMPLE) return;
     var recoOn = null;
     Array.prototype.forEach.call($('recoRail').children, function (b) {
       var on = b.getAttribute('data-id') === state.frameId;
@@ -1835,15 +1979,6 @@
     centerIn($('recoRail'), recoOn);
     renderRecoLabel();
   }
-  function setTab(t) {
-    railTab = t;
-    $('hudTabShop').setAttribute('aria-pressed', String(t === 'shop'));
-    $('hudTabBase').setAttribute('aria-pressed', String(t === 'base'));
-    $('hudTabReco').setAttribute('aria-pressed', String(t === 'reco'));
-    setHidden($('baseBox'), t === 'reco'); setHidden($('recoPanel'), t !== 'reco');
-    if (t === 'reco') { if (!tone) toneStart(); else renderReco(); }
-    railSync();
-  }
 
   /* ── 새 화면의 단추 ─────────────────────────────────────────────────── */
   function sheetOpen() { return document.documentElement.getAttribute('data-sheet') === '1'; }
@@ -1851,16 +1986,23 @@
     if (on) document.documentElement.setAttribute('data-sheet', '1'); else document.documentElement.removeAttribute('data-sheet');
     if (live) live.key = '';
     if (photo) { if ($('deep').open && on) renderDeep(); paint(); paintRanges(); }
+    if (!on) railSync();                    // 닫혀 있던 동안 바뀐 테가 줄 가운데에 오게(휴대폰에서는 더보기가 줄을 가린다)
   }
   function hudSync() {
     if (!SIMPLE) return;
-    var r = state.rx.R, before = $('viewer').getAttribute('data-show') === 'before';
+    var r = state.rx.R, mag = -r.S, before = $('viewer').getAttribute('data-show') === 'before', slide = $('hudSlide');
     $('hudRx').textContent = fmtNum(r.S); $('hudCyl').textContent = fmtNum(r.C); $('hudAx').textContent = String(r.axis);
+    if (+slide.value !== mag) slide.value = String(mag);
+    paintRange(slide);
+    $('hudRxWord').textContent = mag < 0.125 ? '도수 없음' : (mag < 3 ? '가벼운 편' : (mag < 5 ? '중간' : (mag < 7 ? '높은 편' : '아주 높은 편')));     // 더보기의 도수 단추(−2·−4·−6·−8)와 같은 말
+    $('hudPlus').disabled = mag <= 0; $('hudMinus').disabled = mag >= 12;
     $('hudAstig').textContent = r.C ? '난시 ' + fmtNum(r.C) : '난시';
     $('hudAxMinus').disabled = $('hudAxPlus').disabled = !r.C;
-    $('hudCam').textContent = live ? '카메라 끄기' : '카메라 켜기';
-    setHidden($('hudPhoto'), !!live);
-    setHidden($('hudSample'), !!live || !photo || photo.kind === 'sample');
+    /* 왼쪽 위 단추는 사진을 보고 있을 때만 나온다(카메라를 보는 중에는 화면을 비워 둔다) */
+    var mine = !live && !!photo && photo.kind === 'user';
+    setHidden($('hudCam'), !(mine && camUsable()));
+    $('hudCam').textContent = camStarting ? '카메라 켜는 중…' : '카메라 켜기';
+    setHidden($('hudPhoto'), !mine);
     $('hudBefore').setAttribute('aria-pressed', String(before));
     $('hudBefore').querySelector('span').textContent = before ? '쓴 후 보기' : '쓰기 전';
   }
@@ -1877,12 +2019,14 @@
   function wireHud() {
     function tap(id, fn) { $(id).addEventListener('click', fn); }
     tap('hudCam', function () { if (live) stopCamera(); else startCamera(); });
-    tap('hudSample', useSample);
+    tap('gateCam', startCamera);
+    document.addEventListener('visibilitychange', camBack);
     tap('hudBefore', function () { stopBlink(); toggleBlink(); });
     tap('hudShot', saveImage);
     tap('hudMore', function () { setSheet(true); });
     tap('sheetClose', function () { setSheet(false); });
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && sheetOpen()) setSheet(false); });
+    $('hudSlide').addEventListener('input', function (e) { stepRx('S', -(+e.target.value) - state.rx.R.S); });     // 막대: 오른쪽으로 갈수록 높은 도수
     tap('hudMinus', function () { stepRx('S', -0.25); });
     tap('hudPlus', function () { stepRx('S', 0.25); });
     tap('hudCylMinus', function () { stepRx('C', -0.25); });
@@ -1893,10 +2037,12 @@
       var row = $('hudAstigRow'), open = row.hasAttribute('hidden');
       setHidden(row, !open); $('hudAstig').setAttribute('aria-expanded', String(open));
     });
-    tap('hudTabShop', function () { setTab('shop'); });
-    tap('hudTabBase', function () { setTab('base'); });
-    tap('hudTabReco', function () { setTab('reco'); });
-    $('hudRail').addEventListener('click', function (e) { var b = e.target.closest('button'); if (b) pickFrame(b.getAttribute('data-id')); });
+    $('hudRail').addEventListener('click', function (e) {
+      var b = e.target.closest('button'); if (!b) return;
+      var p = Goods.byId(b.getAttribute('data-id'));
+      framePicked = true;
+      pickFrame(b.getAttribute('data-id'), p && p.color);
+    });
     $('hudColors').addEventListener('click', function (e) {
       var b = e.target.closest('button'); if (!b) return;
       state.frameColor = b.getAttribute('data-color');
@@ -1908,7 +2054,7 @@
       if (p) pickFrame(p.id, p.color);
     });
     tap('btnTone', function () { toneAsked = true; setHidden($('recoPanel'), false); toneStart(); });
-    setTab(Frames.byId(state.frameId).shop ? 'shop' : 'base');
+    railSync();
   }
 
   function on(id, type, fn) { $(id).addEventListener(type, fn); }
@@ -1998,6 +2144,7 @@
 
     on('frameGrid', 'click', function (e) {
       var b = e.target.closest('button'); if (!b) return;
+      framePicked = true;
       pickFrame(b.getAttribute('data-id'));
     });
     on('colorRow', 'click', function (e) {
@@ -2076,21 +2223,50 @@
     }, { passive: true });
   }
 
-  /* 로딩 화면: 첫 그림이 준비되고 1.8초가 지나면 걷어 낸다 */
+  /* ── 새 화면: 카메라로 바로 시작 ───────────────────────────────────────
+   * 로딩 화면이 걷히면 곧바로 카메라 화면이다. 예시 얼굴은 화면에 내보내지 않는다.
+   * 로딩 화면은 카메라가 켜져 얼굴을 찾고 어울리는 테까지 고르면 걷는다(liveFrame). 카메라를 못 켜는 것이 확인되면 바로,
+   * 허용 창에서 오래 머무는 등 늦어지면 9초에 걷고 그다음은 gate 화면이 이어받는다(그 안에 카메라가 켜졌으면 6초 더 기다린다).
+   * 걷는 시점은 들어온 지 1.8초 뒤부터. */
+  var bootOver = false, bootCap = null;
   function bootDone() {
+    if (bootOver) return;
+    bootOver = true;
+    clearTimeout(bootCap);
     var el = $('boot'); if (!el) return;
     var t0 = (window.performance && performance.timing && performance.timing.navigationStart) || Date.now();
     setTimeout(function () { el.classList.add('out'); el.setAttribute('aria-hidden', 'true'); }, Math.max(0, 1800 - (Date.now() - t0)));
+  }
+  function bootNote(text) { var n = $('bootNote'); if (n && !bootOver) n.textContent = text; }
+  /* 카메라도 사진도 없을 때(카메라를 켜는 중, 거절됨, 카메라가 없는 곳, 직접 끔) 화면을 덮는 안내. 까닭과 '카메라 켜기', '사진으로 해 보기'만 있다 */
+  function gateSync() {
+    if (!SIMPLE) return;
+    var g = $('gate'), show = !photo || photo.kind === 'sample';
+    if (show === g.hasAttribute('hidden')) {
+      setHidden(g, !show);
+      $('screen').inert = show;                     // 가려진 단추에 초점이 가지 않게
+      if (show && sheetOpen()) setSheet(false);
+    }
+    if (!show) return;
+    var starting = camAuto || camStarting || !!live, can = camUsable();
+    $('gateTitle').textContent = starting ? '카메라를 켜는 중이에요' : (!can ? '여기서는 카메라를 쓸 수 없어요' : (camFailed ? '카메라를 켜지 못했어요' : '카메라가 꺼져 있어요'));
+    $('gateMsg').textContent = statusNow || (starting ? '카메라를 써도 되는지 묻는 창이 보이면 허용을 눌러 주세요.' : (can ? '' : '사진을 올리면 똑같이 볼 수 있어요.'));
+    setHidden($('gateCam'), starting || !can);
+    g.setAttribute('data-state', starting ? 'starting' : 'idle');
+    if (!starting) bootDone();
   }
 
   /* ── 시작 ──────────────────────────────────────────────────────────── */
   function start(saved) {
     state = sanitize(saved && saved.rx ? saved : loadLocal());
     if (!state.view.zoom) state.view.zoom = narrow() ? 'eyes' : 'face';
-    if (SIMPLE) {                                   // 비교 사진 칸을 화면 전체로 옮기고, 결과 스티커는 아래 단추 묶음 위에 둔다
+    if (SIMPLE) {                                   // 비교 사진 칸을 화면 전체로 옮기고, 결과 한 줄은 아래 단추 묶음 위에 둔다
       $('screen').appendChild($('viewerCard'));
       $('hudBottom').insertBefore($('verdict'), $('hudBottom').firstChild);
       setHidden($('hud'), false);
+      state.lensKey = DEFAULTS.lensKey;             // 굴절률 칸을 숨겼으므로 늘 1.60
+      if (!Goods.byId(state.frameId)) { state.frameId = DEFAULTS.frameId; state.frameColor = Frames.byId(state.frameId).colors[0]; state.frameScale = 1; }   // 줄에는 매장 안경테만 있다
+      camAuto = camSupported();
     } else {
       $('recoSlot').appendChild($('recoPanel'));
     }
@@ -2107,13 +2283,22 @@
       camFlag(false);
       if (asked && Date.now() - asked < 120000) {               // 방금 허용을 물은 뒤 화면이 새로 열렸다
         camAsked = true;
-        setStatus('카메라를 허용했다면 \'카메라 켜기\'를 한 번 더 눌러 주세요.');
+        if (!SIMPLE) setStatus('카메라를 허용했다면 \'카메라 켜기\'를 한 번 더 눌러 주세요.');
       }
-      camCheck();
+      if (SIMPLE) {
+        try { FaceDetect.loadVideo().catch(function () { /* 못 받았으면 카메라가 켜진 뒤에 알린다 */ }); } catch (e) { /* 위와 같다 */ }   // 허용을 기다리는 동안 얼굴 인식 엔진을 미리 받아 둔다
+        var bootEl = $('boot');
+        if (bootEl) bootEl.style.animationDelay = '25s';          // 스타일시트의 안전장치(12초 뒤 저절로 걷힘)는 스크립트가 못 돌 때를 위한 것. 여기서부터는 아래 한도로 걷는다
+        bootCap = setTimeout(function () {
+          if (!live) { bootDone(); return; }
+          bootCap = setTimeout(bootDone, 6000);
+        }, 9000);
+        autoCamera();
+      } else camCheck();
     }
     initSave();
     warmFonts();
-    bootDone();
+    if (!SIMPLE || !camSupported()) bootDone();
     var hot = window.claude && window.claude.hot;
     if (hot && typeof hot.snapshot === 'function') hot.snapshot(exportState);
   }
