@@ -3,6 +3,7 @@ const { chromium } = require('playwright-core');
 (async () => {
   const phone = process.argv[2] !== 'pc', file = process.argv[3] || '/tmp/cam/fake.mjpeg', tag = phone ? 'phone' : 'pc';
   let fail = 0;
+  const NAMES = ['검정 메탈', '투명 뿔테', '검정 라운드', '호피 뿔테', '검정 뿔테', '하금테', '갈색 라운드', '스퀘어 메탈'];   // 줄 아래에 나오는 간단한 이름(제품명·가격 대신)
   const ok = (name, cond, extra) => { if (!cond) fail++; console.log((cond ? 'ok   ' : 'FAIL ') + name + (extra !== undefined ? '  ' + JSON.stringify(extra) : '')); };
   const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox', '--disable-gpu',
     '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--use-file-for-fake-video-capture=' + file] });
@@ -23,7 +24,8 @@ const { chromium } = require('playwright-core');
       pills: ['hudCam', 'hudPhoto'].filter(id => vis($(id))), hero: $('heroValue').textContent, line: $('heroPillText').textContent, sub: $('heroPillMm').textContent,
       rx: $('hudRx').textContent, word: $('hudRxWord').textContent, tone: $('hudTone').textContent,
       rail: Array.from($('hudRail').children).map(b => b.getAttribute('data-id') + (b.querySelector('em') ? '#' + b.querySelector('em').textContent : '') + (b.getAttribute('aria-pressed') === 'true' ? '*' : '')).join(' '),
-      label: $('hudLabel').textContent, info: $('hudInfo').textContent, status: $('hudStatus').textContent
+      label: $('hudLabel').textContent, labelAll: $('hudLabel').parentNode.textContent.trim(), status: $('hudStatus').textContent,
+      titles: Array.from($('hudRail').children).map(b => (b.getAttribute('title') || '') + '|' + (b.getAttribute('aria-label') || '')).join(' / ')
     };
   });
   const t0 = Date.now();
@@ -41,26 +43,44 @@ const { chromium } = require('playwright-core');
   v = await view();
   ok('로딩 화면이 걷히면 바로 카메라 화면', v.live && !v.gate && !v.sample, v);
   ok('얼굴을 이미 찾았고 어울리는 순서로 줄을 세웠다', !v.chip && /#1/.test(v.rail) && /톤에 어울리는/.test(v.tone), v.rail);
-  ok('1위 테를 씌워 놓았다', /^s\d#1\*/.test(v.rail) && /추천 1위/.test(v.info), v.label + ' / ' + v.info);
+  ok('1위 테를 씌워 놓았다', /^s\d#1\*/.test(v.rail), v.rail);
+  ok('줄 아래에는 간단한 이름 하나만(제품명·가격·까닭 없음)', NAMES.includes(v.label) && v.labelAll === v.label, v.labelAll);
+  ok('줄의 단추 이름에도 제품명·가격이 없다', !/[A-Z]{3}|원|\d{2}/.test(v.titles) && NAMES.every(n => v.titles.includes(n)), v.titles);
+  // 배치: 오른쪽 위에는 더보기만, 도수는 오른쪽 가장자리의 세로 막대, 저장(찍기)은 맨 아래 가운데, 쓰기 전은 그 왼쪽
+  const lay = await page.evaluate(() => {
+    const r = id => { const e = document.getElementById(id); if (!e || e.hidden || !e.getClientRects().length) return null; const b = e.getBoundingClientRect(); return { x: Math.round(b.left), y: Math.round(b.top), w: Math.round(b.width), h: Math.round(b.height), cx: Math.round(b.left + b.width / 2), cy: Math.round(b.top + b.height / 2) }; };
+    const side = document.querySelector('.hud-side');
+    return { vw: innerWidth, vh: innerHeight, more: r('hudMore'), sideButtons: Array.from(side.querySelectorAll('button')).filter(b => !b.hidden).map(b => b.id), rx: r('hudRxBox'), slide: r('hudSlide'), shot: r('hudShot'), before: r('hudBefore'),
+      verdict: r('verdict'), rail: r('hudRail'), label: r('hudLabel') };
+  });
+  ok('오른쪽 위에는 더보기만 있다', lay.sideButtons.join() === 'hudMore' && lay.more.cx > lay.vw - 80 && lay.more.y < 40, lay.sideButtons);
+  ok('도수는 오른쪽 가장자리의 세로 막대', lay.rx && lay.rx.x + lay.rx.w > lay.vw - 12 && lay.rx.w < 90 && lay.slide.h > lay.slide.w * 1.8 && lay.rx.y > lay.more.y + lay.more.h - 4 && lay.rx.y + lay.rx.h <= lay.verdict.y, { rx: lay.rx, slide: lay.slide, verdict: lay.verdict });
+  ok('저장(찍기) 단추는 맨 아래 가운데', lay.shot && Math.abs(lay.shot.cx - lay.vw / 2) <= 6 && lay.shot.y + lay.shot.h > lay.vh - 30 && lay.shot.y > lay.label.y, lay.shot);
+  if (phone) ok('쓰기 전 단추는 저장 왼쪽, 같은 줄', lay.before && lay.before.x + lay.before.w <= lay.shot.x && Math.abs(lay.before.cy - lay.shot.cy) < 24, lay.before);
+  else ok('나란히 보는 화면에는 쓰기 전 단추가 없다', !lay.before, lay.before);
+  // 카메라를 확대하지 않는다: 휴대폰에서는 장면 전체, 넓은 화면(나란히)에서는 장면의 높이 전체
+  const zoom = await page.evaluate(() => { const s = window.Live.stats(), c = document.getElementById('cvAfter'), b = c.getBoundingClientRect(); return { cam: [s.width, s.height], canvas: [c.width, c.height], shown: [Math.round(b.width), Math.round(b.height)] }; });
+  if (phone) ok('카메라 장면 전체가 보인다(잘라 키우지 않는다)', Math.abs(zoom.canvas[0] / zoom.canvas[1] - zoom.cam[0] / zoom.cam[1]) < 0.01, zoom);
+  else ok('나란히 보기에서도 장면의 높이 전체가 보인다(잘라 키우지 않는다)', zoom.canvas[1] === zoom.cam[1], zoom);
   ok('결과가 한 문장으로 나온다', /^눈이 \d+\.\d% 작아 보여요$/.test(v.line) && /눈동자/.test(v.sub), v.line + ' / ' + v.sub);
   ok('왼쪽 위 단추는 없다', v.pills.length === 0, v.pills);
   await shot('1live');
   console.log('로딩 화면이 걷히기까지', ((tBoot - t0) / 1000).toFixed(1) + '초(다시 불러온 시간 포함) |', JSON.stringify(await stats()));
 
-  // 도수: 막대와 화살표
+  // 도수: 세로 막대(위로 올릴수록 높은 도수)와 위아래 화살표
   const box = await page.locator('#hudSlide').boundingBox();
-  await page.mouse.click(box.x + box.width * 0.5, box.y + box.height / 2); await page.waitForTimeout(400);
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height * 0.5); await page.waitForTimeout(400);
   v = await view();
   ok('막대 가운데를 누르면 −6.00', v.rx === '\u22126.00' && v.word === '높은 편', v.rx + ' ' + v.word);
   await page.click('#hudPlus'); await page.click('#hudPlus'); await page.waitForTimeout(300);
   v = await view();
-  ok('왼쪽 화살표 두 번이면 −5.50', v.rx === '\u22125.50' && v.word === '높은 편', v.rx + ' ' + v.word);
+  ok('아래 화살표 두 번이면 −5.50', v.rx === '\u22125.50' && v.word === '높은 편', v.rx + ' ' + v.word);
   await page.click('#hudMinus'); await page.waitForTimeout(1300);
   v = await view();
-  ok('오른쪽 화살표 한 번이면 −5.75, 결과도 따라 바뀐다', v.rx === '\u22125.75' && /^눈이 [789]\.\d% 작아 보여요$/.test(v.line), v.rx + ' / ' + v.line);
+  ok('위 화살표 한 번이면 −5.75, 결과도 따라 바뀐다', v.rx === '\u22125.75' && /^눈이 [789]\.\d% 작아 보여요$/.test(v.line), v.rx + ' / ' + v.line);
   await page.click('#hudAstig'); await page.waitForTimeout(200);
   await page.click('#hudCylMinus'); await page.click('#hudCylMinus'); await page.waitForTimeout(300);
-  ok('난시를 펼쳐 −0.50', await page.evaluate(() => !document.getElementById('hudAstigRow').hidden && document.getElementById('hudCyl').textContent === '\u22120.50' && /난시 .0\.50/.test(document.getElementById('hudAstig').textContent)));
+  ok('난시를 펼쳐 −0.50', await page.evaluate(() => !document.getElementById('hudAstigRow').hidden && document.getElementById('hudCyl').textContent === '\u22120.50' && /난시\s.0\.50/.test(document.getElementById('hudAstig').textContent)));
   await shot('2rx');
   await page.click('#hudCylPlus'); await page.click('#hudCylPlus'); await page.click('#hudAstig');
 
@@ -70,8 +90,10 @@ const { chromium } = require('playwright-core');
   const picked = await page.evaluate(() => { const b = document.querySelectorAll('#hudRail button')[3]; b.click(); return b.getAttribute('data-id'); });
   await page.waitForTimeout(1500);
   v = await view();
-  ok('네 번째 테를 누르면 그 테로 바뀐다', new RegExp('(^| )' + picked + '(#\\d)?\\*').test(v.rail), picked + ' / ' + v.rail + ' / ' + v.label + ' / ' + v.info);
-  await page.mouse.click(box.x + box.width * 0.75, box.y + box.height / 2); await page.waitForTimeout(1600);
+  ok('네 번째 테를 누르면 그 테로 바뀐다', new RegExp('(^| )' + picked + '(#\\d)?\\*').test(v.rail), picked + ' / ' + v.rail + ' / ' + v.label);
+  const box2 = await page.locator('#hudSlide').boundingBox();      // 세로 막대의 길이는 아래 단추 묶음의 높이에 따라 달라지므로 다시 잰다
+  // 손잡이(지름 26)가 막대 끝을 넘지 않으므로 값은 '막대 길이 − 26' 위에서 고르게 나뉜다. −9.00 자리를 누른다
+  await page.mouse.click(box2.x + box2.width / 2, box2.y + box2.height - 13 - (9 / 12) * (box2.height - 26)); await page.waitForTimeout(1600);
   const v2 = await view();
   ok('도수를 크게 바꿔도 고른 테는 그대로', v2.label === v.label && /^\u2212(8\.75|9\.00|9\.25)$/.test(v2.rx), v2.rx + ' / ' + v2.rail);
   await shot('3picked');
@@ -82,8 +104,9 @@ const { chromium } = require('playwright-core');
   }
   // 더보기: 카메라를 보는 중에도 사진 올리기가 있고, 예시 얼굴 단추는 없다
   await page.click('#hudMore'); await page.waitForTimeout(900);
-  const sheet = await page.evaluate(() => { const vis = id => { const e = document.getElementById(id); return !e.hidden && e.getClientRects().length > 0; }; return { upload: vis('btnUpload'), sample: vis('btnSample'), cam: vis('btnCam'), shot: vis('btnShot'), off: vis('btnCamOff'), lens: vis('lensCard') }; });
+  const sheet = await page.evaluate(() => { const vis = id => { const e = document.getElementById(id); return !e.hidden && e.getClientRects().length > 0; }; return { upload: vis('btnUpload'), sample: vis('btnSample'), cam: vis('btnCam'), shot: vis('btnShot'), off: vis('btnCamOff'), lens: vis('lensCard'), frame: vis('frameCard') || vis('frameGrid') }; });
   ok('더보기의 사진 칸', sheet.upload && !sheet.sample && !sheet.cam && sheet.shot && sheet.off && !sheet.lens, sheet);
+  ok('더보기에 안경테 칸이 없다', !sheet.frame, sheet);
   await shot('5sheet');
   // 카메라 끄기 → 안내 화면, 다시 켜기
   await page.click('#btnCamOff'); await page.waitForTimeout(700);

@@ -87,6 +87,7 @@
   },
   "bridge": "metal",
   "kind": "메탈",
+  "short": "검정 메탈",
   "end": 6,
   "box": [
    205,
@@ -183,6 +184,7 @@
   },
   "bridge": "saddle",
   "kind": "투명 뿔테",
+  "short": "투명 뿔테",
   "end": 9,
   "box": [
    60,
@@ -271,6 +273,7 @@
   },
   "bridge": "metal",
   "kind": "라운드 메탈",
+  "short": "검정 라운드",
   "end": 6,
   "box": [
    60,
@@ -351,6 +354,7 @@
   },
   "bridge": "saddle",
   "kind": "호피 뿔테",
+  "short": "호피 뿔테",
   "end": 10,
   "box": [
    60,
@@ -435,6 +439,7 @@
   },
   "bridge": "keyhole",
   "kind": "검정 뿔테",
+  "short": "검정 뿔테",
   "end": 11,
   "est": true,
   "box": [
@@ -526,6 +531,7 @@
   },
   "bridge": "metal",
   "kind": "하금테",
+  "short": "하금테",
   "end": 8,
   "est": true,
   "box": [
@@ -615,6 +621,7 @@
   },
   "bridge": "metal",
   "kind": "라운드 메탈",
+  "short": "갈색 라운드",
   "end": 6,
   "box": [
    50,
@@ -703,6 +710,7 @@
   },
   "bridge": "metal",
   "kind": "스퀘어 메탈",
+  "short": "스퀘어 메탈",
   "end": 6,
   "box": [
    100,

@@ -81,7 +81,7 @@ def main(trace, folder, out, cut=None):
         im = Image.open(f'{folder}/t{key}.jpg').convert('RGB').crop(tuple(m['box']))
         im.thumbnail((300, 300)); buf = io.BytesIO(); im.save(buf, 'WEBP', quality=72)
         items.append({
-            'id': 's' + key, 'brand': m['brand'], 'model': m['model'], 'kind': m['kind'], 'price': m['price'],
+            'id': 's' + key, 'brand': m['brand'], 'model': m['model'], 'kind': m['kind'], 'short': m['short'], 'price': m['price'],
             'A': m['A'], 'B': B, 'DBL': m['DBL'], 'total': 2 * m['A'] + m['DBL'] + m['end'], 'est': bool(m.get('est')),
             'color': m['color'], 'metal': m.get('metal'), 'rim': m['rim'], 'bridge': m['bridge'],
             'contour': contour,
@@ -97,7 +97,7 @@ HEAD = """/* shop.js — 매장(ICU 비전케어)에서 직접 찍은 안경테 
  * tools/build_shop.py 가 만든 파일이다. 손으로 고치지 말 것.
  * 렌즈 모양(contour)은 정면 사진에서 렌즈 안쪽 테두리를 따라 딴 것이고(mm, 렌즈 상자 가운데 기준, 귀 쪽이 +x),
  * 가로 치수 A 와 브리지 DBL 은 테에 적힌 값이다. est 가 true 인 테는 치수가 적혀 있지 않아 바닥 격자로 어림했다.
- * thumb 는 고르는 줄에 보이는 실제 사진.
+ * thumb 는 고르는 줄에 보이는 실제 사진. short 는 새 화면의 고르는 줄에 제품명 대신 보여 주는 간단한 이름(8종이 서로 다르게).
  * tex 는 같은 정면 사진에서 테 앞면(림·코걸이·엔드피스)만 오려 낸 그림이다(투명 배경, 1 mm = tex.s 화소, 덜 가려진 쪽 절반을 좌우로 뒤집어 붙임).
  *   얼굴 위에는 이 그림이 그대로 올라가고, tex.sh 는 얼굴에 지는 그림자다. tex 가 있는 테의 contour 는 그 그림의 렌즈 구멍 모양이고
  *   크기는 두 렌즈 중심 사이 거리(A + DBL)에 맞췄다(림이 렌즈 가장자리를 덮어서 보이는 구멍은 대개 A 보다 조금 좁다. 8종에서 -2.7 ~ +0.8 mm).

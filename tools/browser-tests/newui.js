@@ -5,6 +5,7 @@ const { chromium } = require('playwright-core');
 const IMG = process.env.IMG || require('path').join(__dirname, '../dl/testimg/business-person.png');
 const URL0 = process.env.URL || 'http://127.0.0.1:8765/index.html';
 let fail = 0;
+const NAMES = ['검정 메탈', '투명 뿔테', '검정 라운드', '호피 뿔테', '검정 뿔테', '하금테', '갈색 라운드', '스퀘어 메탈'];   // 줄 아래에 나오는 간단한 이름(제품명·가격 대신)
 const ok = (name, cond, extra) => { if (!cond) fail++; console.log((cond ? 'ok   ' : 'FAIL ') + name + (extra !== undefined ? '  ' + JSON.stringify(extra) : '')); };
 const FAKE = ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--use-file-for-fake-video-capture=' + (process.env.CAM || '/tmp/cam/fake.mjpeg')];
 
@@ -33,7 +34,7 @@ const view = page => page.evaluate(() => {
     pills: ['hudCam', 'hudPhoto'].filter(id => vis($(id))).map(id => $(id).textContent),
     line: $('heroPillText').textContent, sub: $('heroPillMm').textContent, rx: $('hudRx').textContent, tone: $('hudTone').textContent,
     rail: Array.from($('hudRail').children).map(b => b.getAttribute('data-id') + (b.querySelector('em') ? '#' + b.querySelector('em').textContent : '') + (b.getAttribute('aria-pressed') === 'true' ? '*' : '')).join(' '),
-    label: $('hudLabel').textContent, info: $('hudInfo').textContent, status: $('hudStatus').textContent, swatches: $('hudColors').children.length,
+    label: $('hudLabel').textContent, labelAll: $('hudLabel').parentNode.textContent.trim(), status: $('hudStatus').textContent, swatches: $('hudColors').children.length,
     sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth, flag: localStorage.getItem('eyeMinifSim.camAsk')
   };
 });
@@ -134,19 +135,20 @@ const cases = {
     await bootOut(page); await page.waitForTimeout(500);
     await upload(page);
     let v = await view(page);
-    ok('사진: 어울리는 순서로 줄을 세우고 1위를 씌운다', /^s\d#1\* s\d#2 s\d#3/.test(v.rail) && /추천 1위/.test(v.info) && /톤에 어울리는 순서예요/.test(v.tone), { rail: v.rail, tone: v.tone, label: v.label, info: v.info });
+    ok('사진: 어울리는 순서로 줄을 세우고 1위를 씌운다', /^s\d#1\* s\d#2 s\d#3/.test(v.rail) && /톤에 어울리는 순서예요/.test(v.tone), { rail: v.rail, tone: v.tone, label: v.label });
+    ok('사진: 줄 아래에는 간단한 이름 하나만', NAMES.includes(v.label) && v.labelAll === v.label, v.labelAll);
     ok('사진: 결과 한 문장', /^눈이 \d\.\d% 작아 보여요$/.test(v.line) && /달라 보여요 · 눈동자 11\.7 → \d+\.\d\smm/.test(v.sub), v.line + ' / ' + v.sub);
     ok('사진: 옆으로 넘치지 않는다', v.sw <= v.cw, { sw: v.sw, cw: v.cw });
     await page.screenshot({ path: 'out/nu_' + tag + '_1photo.png' });
     const first = v.rail;
     // 도수를 0으로: 도수 없음, 그대로
     const box = await page.locator('#hudSlide').boundingBox();
-    await page.mouse.click(box.x + 4, box.y + box.height / 2); await page.waitForTimeout(900);
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height - 4); await page.waitForTimeout(900);
     v = await view(page);
-    ok('사진: 막대를 맨 왼쪽으로', v.rx === '0.00' && v.line === '눈 크기가 거의 그대로예요' && await page.evaluate(() => document.getElementById('hudRxWord').textContent === '도수 없음' && document.getElementById('hudPlus').disabled), v.rx + ' / ' + v.line + ' / ' + v.sub);
-    await page.mouse.click(box.x + box.width - 4, box.y + box.height / 2); await page.waitForTimeout(900);
+    ok('사진: 세로 막대를 맨 아래로', v.rx === '0.00' && v.line === '눈 크기가 거의 그대로예요' && await page.evaluate(() => document.getElementById('hudRxWord').textContent === '도수 없음' && document.getElementById('hudPlus').disabled), v.rx + ' / ' + v.line + ' / ' + v.sub);
+    await page.mouse.click(box.x + box.width / 2, box.y + 4); await page.waitForTimeout(900);
     v = await view(page);
-    ok('사진: 막대를 맨 오른쪽으로', v.rx === '\u221212.00' && await page.evaluate(() => document.getElementById('hudMinus').disabled && document.getElementById('heroPill').getAttribute('data-level') === '4'), v.rx + ' / ' + v.line + ' / ' + v.sub);
+    ok('사진: 세로 막대를 맨 위로', v.rx === '\u221212.00' && await page.evaluate(() => document.getElementById('hudMinus').disabled && document.getElementById('heroPill').getAttribute('data-level') === '4'), v.rx + ' / ' + v.line + ' / ' + v.sub);
     await page.screenshot({ path: 'out/nu_' + tag + '_2strong.png' });
     await page.focus('#hudSlide');
     for (let i = 0; i < 32; i++) await page.keyboard.press('ArrowLeft');
@@ -157,23 +159,21 @@ const cases = {
     await page.locator('#hudRail button').nth(5).click(); await page.waitForTimeout(800);
     v = await view(page);
     const picked = v.label;
-    ok('사진: 여섯 번째 테를 직접 고른다(번호표가 없는 순위는 말하지 않는다)', /^(\S+ ){5}s\d\*/.test(v.rail) && !/추천/.test(v.info) && /폭이/.test(v.info), v.label + ' / ' + v.info);
+    ok('사진: 여섯 번째 테를 직접 고른다(줄 아래 이름도 그 테로)', /^(\S+ ){5}s\d\*/.test(v.rail) && NAMES.includes(v.label) && v.labelAll === v.label, v.label);
     await page.screenshot({ path: 'out/nu_' + tag + '_3picked.png' });
     // 사진을 다시 올려도(얼굴 색을 다시 재도) 직접 고른 테는 그대로
     await upload(page);
     v = await view(page);
     ok('사진: 다시 올려도 직접 고른 테는 그대로', v.label === picked && /#1/.test(v.rail), v.rail);
-    // 더보기: 기본 모양을 고르면 줄에는 눌린 것이 없고 이름과 색 단추가 나온다
+    // 더보기: 안경테 칸은 없다(안경테는 화면 아래 줄에서만 고른다)
     await page.click('#hudMore'); await page.waitForTimeout(600);
     const geo = await page.evaluate(() => { const w = document.getElementById('sheet').getBoundingClientRect(), sc = document.getElementById('screen').getBoundingClientRect(); return { sheet: [w.left, w.top, w.width, w.height].map(Math.round), screen: [sc.width, sc.height].map(Math.round), vw: innerWidth, vh: innerHeight }; });
     ok('사진: 더보기가 열린다', geo.sheet[3] > 200 && geo.screen[1] >= 150, geo);
     await page.screenshot({ path: 'out/nu_' + tag + '_4sheet.png' });
-    await page.locator('#frameGrid button').first().scrollIntoViewIfNeeded();
-    await page.locator('#frameGrid button').first().click(); await page.waitForTimeout(600);
+    ok('사진: 더보기에 안경테 칸이 없다', await page.evaluate(() => ['frameCard', 'frameGrid', 'colorRow'].every(id => { const e = document.getElementById(id); return !e || e.getClientRects().length === 0; })));
     await page.click('#sheetClose'); await page.waitForTimeout(400);
     v = await view(page);
-    ok('사진: 기본 모양을 고르면 이름과 색 단추', !/\*/.test(v.rail) && v.swatches > 0 && v.info === '', { label: v.label, swatches: v.swatches });
-    await page.screenshot({ path: 'out/nu_' + tag + '_5base.png' });
+    ok('사진: 더보기를 닫아도 고른 테는 그대로', v.label === picked && /\*/.test(v.rail), v.label);
     await done(s, 'photo');
   },
   /* 화면을 떠났다가 돌아오기 */
