@@ -20,10 +20,25 @@
     <p class="boot-head">OUR SIGHT IS ONE OF THE MOST PRECIOUS SENSES IN OUR LIFE</p>
     <p class="boot-sub">안경 쓴 내 눈, 미리 보기</p>
     <div class="boot-bar" aria-hidden="true"><i></i></div>
+    <p class="boot-note" id="bootNote"></p>
   </div>
 </div>
 
-<!-- 새 화면: 사진·영상이 화면을 가득 채우고 그 위에 단추가 뜬다(app.js가 비교 사진 칸을 이 안으로 옮긴다). 주소 끝에 ?ui=classic 을 붙이면 예전 화면 -->
+<!-- 카메라를 켤 수 없을 때(거절, 카메라 없음 등)와 다시 켜는 동안 보이는 화면. 예시 얼굴은 보여 주지 않는다 -->
+<div class="gate" id="gate" hidden>
+  <div class="gate-in">
+    <svg class="gate-ic" viewBox="0 0 48 48" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17a5 5 0 0 1 5-5h3.4l2.6-4h12l2.6 4H36a5 5 0 0 1 5 5v16a5 5 0 0 1-5 5H12a5 5 0 0 1-5-5z"/><circle cx="24" cy="25" r="7.5"/></svg>
+    <p class="gate-title" id="gateTitle">카메라를 켜는 중이에요</p>
+    <p class="gate-msg" id="gateMsg" role="status"></p>
+    <div class="gate-row" id="gateRow">
+      <button type="button" class="gate-btn gate-primary" id="gateCam">카메라 켜기</button>
+      <label class="gate-btn" for="fileInput" id="gatePhoto">사진으로 해 보기</label>
+    </div>
+    <p class="gate-fine">사진과 영상은 내 기기에서만 써요</p>
+  </div>
+</div>
+
+<!-- 새 화면: 카메라 영상(또는 올린 사진)이 화면을 가득 채우고 그 위에 단추가 뜬다(app.js가 비교 사진 칸을 이 안으로 옮긴다). 예전 화면은 app.js의 SIMPLE 값으로 바꾼다 -->
 <div class="screen" id="screen"></div>
 
 <header class="top">
@@ -105,8 +120,7 @@
         <div class="hud" id="hud" hidden>
           <div class="hud-src">
             <button type="button" class="hud-pill" id="hudCam" hidden>카메라 켜기</button>
-            <label class="hud-pill" for="fileInput" id="hudPhoto">사진 올리기</label>
-            <button type="button" class="hud-pill" id="hudSample" hidden>예시 얼굴</button>
+            <label class="hud-pill" for="fileInput" id="hudPhoto" hidden>사진 바꾸기</label>
           </div>
           <div class="hud-side">
             <button type="button" class="hud-ic" id="hudBefore" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="3.5"/><path d="M12 4.5v15M7 12h2M15 12h2"/></svg><span>쓰기 전</span></button>
@@ -115,12 +129,18 @@
           </div>
           <p class="hud-status" id="hudStatus" role="status"></p>
           <div class="hud-bottom" id="hudBottom">
-            <div class="hud-rx" role="group" aria-label="근시 도수">
-              <span class="hud-rx-name">도수</span>
-              <button type="button" class="hud-step" id="hudMinus" aria-label="도수 세게">−</button>
-              <output id="hudRx">−4.00</output>
-              <button type="button" class="hud-step" id="hudPlus" aria-label="도수 약하게">+</button>
-              <button type="button" class="hud-chip" id="hudAstig" aria-expanded="false">난시</button>
+            <div class="hud-rx hud-rx1" role="group" aria-label="근시 도수">
+              <div class="hud-rx-top">
+                <span class="hud-rx-name">내 도수</span>
+                <output id="hudRx" for="hudSlide">−4.00</output>
+                <span class="hud-rx-word" id="hudRxWord"></span>
+                <button type="button" class="hud-chip" id="hudAstig" aria-expanded="false">난시</button>
+              </div>
+              <div class="hud-rx-slide">
+                <button type="button" class="hud-step" id="hudPlus" aria-label="도수 약하게"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+                <input type="range" id="hudSlide" min="0" max="12" step="0.25" value="4" aria-label="근시 도수(오른쪽으로 갈수록 높은 도수)">
+                <button type="button" class="hud-step" id="hudMinus" aria-label="도수 세게"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+              </div>
             </div>
             <div class="hud-rx hud-rx2" id="hudAstigRow" role="group" aria-label="난시" hidden>
               <span class="hud-rx-name">난시</span>
@@ -132,13 +152,9 @@
               <output id="hudAx">180</output>
               <button type="button" class="hud-step" id="hudAxPlus" aria-label="축 늘리기">+</button>
             </div>
-            <div class="hud-tabs" role="group" aria-label="안경 고르기">
-              <button type="button" id="hudTabShop" aria-pressed="true">매장 안경테</button>
-              <button type="button" id="hudTabBase" aria-pressed="false">기본 모양</button>
-              <button type="button" id="hudTabReco" aria-pressed="false">내게 어울리는 테</button>
-            </div>
             <div class="rail-box" id="baseBox">
-              <div class="rail" id="hudRail" role="group" aria-label="안경테 모양"></div>
+              <p class="tone-line" id="hudTone" role="status"></p>
+              <div class="rail" id="hudRail" role="group" aria-label="매장 안경테"></div>
               <p class="rail-label"><b id="hudLabel"></b><small id="hudInfo"></small><span class="swatches mini" id="hudColors" role="group" aria-label="안경테 색상"></span></p>
             </div>
             <div class="rail-box" id="recoPanel" hidden>

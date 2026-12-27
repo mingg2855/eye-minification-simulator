@@ -267,7 +267,8 @@
 
   /* 카메라를 켜고 장면마다 opts.onFrame(canvas, geometry|null, info)를 부른다.
    *   info = { engine: 'loading'|'ready'|'failed', t(ms) }
-   * 꺼지면(끄기 단추가 아닌 이유로) opts.onEnd(reason)을 부른다. 꼭 단추를 누른 자리에서 시작할 것. */
+   * 꺼지면(끄기 단추가 아닌 이유로) opts.onEnd(reason)을 부른다.
+   * 새 화면은 들어오자마자 부른다. 단추를 눌러야만 영상을 틀어 주는 브라우저에서는 err.stage === 'play'로 실패하고, 그때는 단추를 보여 준다. */
   async function start(opts) {
     if (cam) return;
     if (!supported()) { var e0 = new Error('camera unavailable'); e0.name = 'NotSupportedError'; throw e0; }
@@ -282,7 +283,7 @@
     document.body.appendChild(video);
     video.srcObject = stream;
     try { await video.play(); }
-    catch (err) { drop(); video.remove(); throw err; }
+    catch (err) { drop(); video.remove(); try { err.stage = 'play'; } catch (e2) { /* 표시를 못 붙여도 된다 */ } throw err; }   // 허용은 받았는데 영상을 틀지 못한 경우를 구분한다
     if (token !== startToken || cam) { drop(); video.remove(); var e2 = new Error('cancelled'); e2.name = 'AbortError'; throw e2; }
 
     var canvas = document.createElement('canvas');

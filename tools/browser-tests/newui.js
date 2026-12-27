@@ -1,39 +1,229 @@
-// 새 화면(사진이 화면을 가득 채우는 화면) 시험. node newui.js <name> [width height] — IMG=<사진> 이면 사진을 올려 추천·피부 보정까지 본다
+// 새 화면: 카메라를 못 쓰는 경우의 안내 화면, 사진으로 해 보기, 화면을 떠났다 돌아오기 시험.
+// node newui.js [nocam|deny|blocked|play|pending|photo|away|noface ...]   (아무것도 안 적으면 전부)
+// IMG=<얼굴 사진> 으로 올릴 사진을 정한다(기본: ../dl/testimg/business-person.png). 결과 그림은 out/nu_*.png
 const { chromium } = require('playwright-core');
-(async () => {
-  const [name, w, h] = process.argv.slice(2);
-  const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox', '--disable-gpu'] });
-  const ctx = await browser.newContext({ viewport: { width: +(w || 390), height: +(h || 800) }, deviceScaleFactor: +(process.env.DPR || 1), isMobile: !!process.env.MOBILE, hasTouch: !!process.env.MOBILE, colorScheme: process.env.DARK ? 'dark' : 'light' });
+const IMG = process.env.IMG || require('path').join(__dirname, '../dl/testimg/business-person.png');
+const URL0 = process.env.URL || 'http://127.0.0.1:8765/index.html';
+let fail = 0;
+const ok = (name, cond, extra) => { if (!cond) fail++; console.log((cond ? 'ok   ' : 'FAIL ') + name + (extra !== undefined ? '  ' + JSON.stringify(extra) : '')); };
+const FAKE = ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--use-file-for-fake-video-capture=' + (process.env.CAM || '/tmp/cam/fake.mjpeg')];
+
+async function open(args, init, size) {
+  const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox', '--disable-gpu'].concat(args || []) });
+  const ctx = await browser.newContext({ viewport: size || { width: 390, height: 800 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: process.env.DARK ? 'dark' : 'light' });
+  if (process.env.OFFLINE) await ctx.setOffline(true);          // 한 파일판을 인터넷 없이 열어 볼 때
   const page = await ctx.newPage();
   const logs = [];
-  page.on('pageerror', e => logs.push('[pageerror] ' + e.message + ' ' + (e.stack || '').split('\n').slice(0, 4).join(' | ')));
-  page.on('console', m => { if (m.type() !== 'log' && !/404|willReadFrequently/.test(m.text())) logs.push('[' + m.type() + '] ' + m.text().slice(0, 400)); });
-  await page.goto((process.env.URL || 'http://127.0.0.1:8765/index.html') + (process.env.Q || '?ui=new'), { waitUntil: 'load' });
-  await page.evaluate(() => { try { localStorage.clear(); } catch (e) {} });
-  await page.reload({ waitUntil: 'load' });
-  await page.waitForTimeout(700);
-  const shot = async tag => { await page.screenshot({ path: 'out/nu_' + name + '_' + tag + '.png' }); };
-  const over = () => page.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth, hero: document.getElementById('heroValue').textContent, rx: document.getElementById('hudRx').textContent, label: document.getElementById('hudLabel').textContent }));
-  await shot('1sample'); console.log('sample', JSON.stringify(await over()));
-  await page.click('#hudMinus'); await page.click('#hudMinus'); await page.click('#hudTabBase'); await page.click('#hudRail [data-id=round]'); await page.waitForTimeout(500);
-  console.log('after steps', JSON.stringify(await over()));
-  await page.click('#hudAstig'); await page.click('#hudCylMinus'); await page.waitForTimeout(300); await shot('2astig'); await page.click('#hudAstig');
-  await page.click('#hudTabReco'); await page.waitForTimeout(500);
-  console.log('tone(sample):', await page.evaluate(() => document.getElementById('toneLine').textContent + ' | n=' + document.getElementById('recoRail').children.length));
-  await page.click('#recoRail button:first-child'); await page.waitForTimeout(600); await shot('3reco');
-  console.log('reco label:', await page.evaluate(() => document.getElementById('recoLabel').textContent + ' | frame ' + document.getElementById('frameNow').textContent));
-  if (process.env.IMG) {
-    await page.setInputFiles('#fileInput', process.env.IMG);
-    await page.waitForFunction(() => { const s = document.getElementById('photoNow'); return s && /내 사진/.test(s.textContent); }, null, { timeout: 150000 });
-    await page.waitForTimeout(1200);
-    console.log('tone(photo):', await page.evaluate(() => document.getElementById('toneLine').textContent + ' | ' + Array.from(document.querySelectorAll('#toneLine .dot')).map(d => d.style.background).join(' ') + ' | n=' + document.getElementById('recoRail').children.length + ' | status ' + document.getElementById('hudStatus').textContent));
-    await page.click('#recoRail button:first-child'); await page.waitForTimeout(600); await shot('4photo');
-    console.log('reco label:', await page.evaluate(() => document.getElementById('recoLabel').textContent));
-    if (await page.locator('#hudBefore').isVisible()) { await page.click('#hudBefore'); await page.waitForTimeout(300); await shot('6before'); await page.click('#hudBefore'); }
+  page.on('request', r => { if (process.env.OFFLINE && /^https?:/.test(r.url())) logs.push('[바깥 주소를 불렀다] ' + r.url().slice(0, 120)); });
+  page.on('pageerror', e => logs.push('[pageerror] ' + e.message + ' ' + (e.stack || '').split('\n').slice(0, 3).join(' | ')));
+  page.on('console', m => { if (m.type() === 'error' && !/404|Failed to load resource|XNNPACK|TensorFlow Lite/.test(m.text())) logs.push('[error] ' + m.text().slice(0, 300)); });
+  if (init) await page.addInitScript(init);
+  await page.addInitScript(() => { try { if (!sessionStorage.getItem('t')) { localStorage.clear(); sessionStorage.setItem('t', '1'); } } catch (e) {} });
+  const t0 = Date.now();
+  await page.goto(URL0, { waitUntil: 'load' });
+  return { browser, page, logs, t0 };
+}
+const view = page => page.evaluate(() => {
+  const $ = id => document.getElementById(id), vis = el => !!el && !el.hidden && el.getClientRects().length > 0;
+  return {
+    boot: !$('boot').classList.contains('out'), note: $('bootNote').textContent,
+    gate: vis($('gate')), state: $('gate').getAttribute('data-state'), title: $('gateTitle').textContent, msg: $('gateMsg').textContent,
+    gateCam: vis($('gateCam')), gatePhoto: vis($('gatePhoto')), inert: !!$('screen').inert,
+    live: window.Live.active(), chip: vis($('busyChip')) ? $('busyChip').textContent : '', sample: vis($('sampleChip')), now: $('photoNow').textContent,
+    pills: ['hudCam', 'hudPhoto'].filter(id => vis($(id))).map(id => $(id).textContent),
+    line: $('heroPillText').textContent, sub: $('heroPillMm').textContent, rx: $('hudRx').textContent, tone: $('hudTone').textContent,
+    rail: Array.from($('hudRail').children).map(b => b.getAttribute('data-id') + (b.querySelector('em') ? '#' + b.querySelector('em').textContent : '') + (b.getAttribute('aria-pressed') === 'true' ? '*' : '')).join(' '),
+    label: $('hudLabel').textContent, info: $('hudInfo').textContent, status: $('hudStatus').textContent, swatches: $('hudColors').children.length,
+    sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth, flag: localStorage.getItem('eyeMinifSim.camAsk')
+  };
+});
+const bootOut = (page, ms) => page.waitForFunction(() => document.getElementById('boot').classList.contains('out'), null, { timeout: ms || 30000 });
+async function upload(page) {
+  await page.setInputFiles('#fileInput', IMG);
+  await page.waitForFunction(() => /내 사진/.test(document.getElementById('photoNow').textContent), null, { timeout: 150000 });
+  await page.waitForTimeout(1200);
+}
+function done(s, name) { ok(name + ': 콘솔 오류 없음', s.logs.length === 0, s.logs.length ? s.logs : undefined); return s.browser.close(); }
+
+const cases = {
+  /* 카메라 기능 자체가 없는 곳 */
+  async nocam() {
+    const s = await open([], () => { try { Object.defineProperty(navigator, 'mediaDevices', { value: undefined, configurable: true }); } catch (e) {} });
+    await bootOut(s.page); const tBoot = Date.now() - s.t0; await s.page.waitForTimeout(900);
+    let v = await view(s.page);
+    ok('카메라 없음: 로딩 화면이 곧 걷히고 안내 화면', v.gate && !v.sample && tBoot < 4000, { ms: tBoot, title: v.title, msg: v.msg });
+    ok('카메라 없음: 쓸 수 없다고 알리고 사진 단추만', v.title === '여기서는 카메라를 쓸 수 없어요' && /사진을 올리면/.test(v.msg) && !v.gateCam && v.gatePhoto && v.inert, v);
+    await s.page.screenshot({ path: 'out/nu_nocam_gate.png' });
+    const [chooser] = await Promise.all([s.page.waitForEvent('filechooser', { timeout: 5000 }).catch(() => null), s.page.click('#gatePhoto')]);
+    ok('카메라 없음: 사진으로 해 보기를 누르면 사진 고르는 창이 뜬다', !!chooser);
+    await upload(s.page);
+    v = await view(s.page);
+    ok('카메라 없음: 사진을 올리면 안내 화면이 걷힌다', !v.gate && !v.inert && v.now === '내 사진', v.now);
+    ok('카메라 없음: 왼쪽 위에는 사진 바꾸기만', v.pills.join('|') === '사진 바꾸기', v.pills);
+    const [chooser2] = await Promise.all([s.page.waitForEvent('filechooser', { timeout: 5000 }).catch(() => null), s.page.click('#hudPhoto')]);
+    ok('카메라 없음: 사진 바꾸기를 누르면 사진 고르는 창이 뜬다', !!chooser2);
+    await done(s, 'nocam');
+  },
+  /* 거절(머리 없는 크롬은 묻는 창 없이 바로 거절한다) */
+  async deny() {
+    const s = await open(['--use-fake-device-for-media-stream']);
+    await bootOut(s.page); const tBoot = Date.now() - s.t0; await s.page.waitForTimeout(900);
+    let v = await view(s.page);
+    ok('거절: 안내 화면에 까닭과 단추 두 개', v.gate && v.title === '카메라를 켜지 못했어요' && /카메라가 막혀 있어요/.test(v.msg) && v.gateCam && v.gatePhoto && !v.sample && !v.live, { ms: tBoot, msg: v.msg });
+    await s.page.screenshot({ path: 'out/nu_deny_gate.png' });
+    await s.page.click('#gateCam'); await s.page.waitForTimeout(700);
+    v = await view(s.page);
+    ok('거절: 다시 눌러도 같은 안내', v.gate && v.title === '카메라를 켜지 못했어요' && v.gateCam, v.msg);
+    await upload(s.page);
+    v = await view(s.page);
+    ok('거절: 사진 모드에서는 카메라 켜기와 사진 바꾸기', v.pills.join('|') === '카메라 켜기|사진 바꾸기' && !v.gate, v.pills);
+    await s.page.click('#hudCam'); await s.page.waitForTimeout(700);
+    v = await view(s.page);
+    ok('거절: 사진을 보다가 켜기에 실패하면 사진은 그대로, 까닭은 위에', !v.gate && v.now === '내 사진' && /카메라가 막혀 있어요/.test(v.status), v.status);
+    await done(s, 'deny');
+  },
+  /* Claude 화면이 "여기서는 카메라를 못 쓴다"고 알려 주는 곳(휴대폰 앱) */
+  async blocked() {
+    const s = await open(FAKE, () => {
+      window.__gum = 0;
+      const md = navigator.mediaDevices, real = md.getUserMedia.bind(md);
+      md.getUserMedia = c => { window.__gum++; return real(c); };
+      window.claude = { use: name => Promise.resolve(name === 'permissions' ? { state: () => Promise.resolve('unavailable') } : null) };
+    });
+    await bootOut(s.page); await s.page.waitForTimeout(900);
+    const v = await view(s.page), gum = await s.page.evaluate(() => window.__gum);
+    ok('쓸 수 없는 곳: 카메라를 묻지 않고 바로 안내', v.gate && v.title === '여기서는 카메라를 쓸 수 없어요' && !v.gateCam && v.gatePhoto && gum === 0, { gum, title: v.title });
+    await done(s, 'blocked');
+  },
+  /* 허용은 됐지만 단추를 눌러야 영상을 틀어 주는 브라우저 */
+  async play() {
+    const s = await open(FAKE, () => {
+      const real = HTMLMediaElement.prototype.play; let n = 0;
+      HTMLMediaElement.prototype.play = function () { if (n++ === 0) { const e = new Error('play() needs a user gesture'); e.name = 'NotAllowedError'; return Promise.reject(e); } return real.apply(this, arguments); };
+    });
+    await bootOut(s.page); await s.page.waitForTimeout(900);
+    let v = await view(s.page);
+    ok('영상이 안 틀어짐: 단추를 누르라고 안내', v.gate && /단추를 누르면/.test(v.msg) && v.gateCam && !v.live, v.msg);
+    await s.page.click('#gateCam');
+    await s.page.waitForFunction(() => { const st = window.Live.stats(); return st && st.frames > 15 && document.getElementById('gate').hidden; }, null, { timeout: 60000 });
+    v = await view(s.page);
+    ok('영상이 안 틀어짐: 누르면 카메라 화면', v.live && !v.gate && !v.inert);
+    await done(s, 'play');
+  },
+  /* 허용 창에서 답이 오지 않는 경우(앱 안 브라우저 등) */
+  async pending() {
+    const s = await open(FAKE, () => { navigator.mediaDevices.getUserMedia = () => new Promise(() => {}); });
+    await s.page.waitForTimeout(3200);
+    let v = await view(s.page);
+    ok('답 없음: 로딩 화면에서 허용을 눌러 달라고 알린다', v.boot && /허용을 눌러 주세요/.test(v.note) && /내 기기에서만/.test(v.note), v.note);
+    await s.page.screenshot({ path: 'out/nu_pending_boot.png' });
+    await bootOut(s.page, 15000); const tBoot = Date.now() - s.t0; await s.page.waitForTimeout(900);
+    v = await view(s.page);
+    ok('답 없음: 9초쯤에 로딩 화면을 걷고 안내 화면으로', v.gate && v.state === 'starting' && v.title === '카메라를 켜는 중이에요' && /허용/.test(v.msg) && !v.gateCam && v.gatePhoto && tBoot > 8000 && tBoot < 11500, { ms: tBoot, msg: v.msg });
+    await s.page.screenshot({ path: 'out/nu_pending_gate.png' });
+    await upload(s.page);
+    v = await view(s.page);
+    ok('답 없음: 기다리는 중에도 사진으로 해 볼 수 있다', !v.gate && v.now === '내 사진' && /#1/.test(v.rail), v.rail);
+    await done(s, 'pending');
+  },
+  /* 사진으로 해 보기: 어울리는 순서, 1위 씌우기, 도수, 직접 고르기, 더보기 */
+  async photo() {
+    const s = await open([], () => { try { Object.defineProperty(navigator, 'mediaDevices', { value: undefined, configurable: true }); } catch (e) {} },
+      process.env.W ? { width: +process.env.W, height: +process.env.H } : undefined);
+    const page = s.page, tag = process.env.W ? process.env.W + 'x' + process.env.H : 'phone';
+    await bootOut(page); await page.waitForTimeout(500);
+    await upload(page);
+    let v = await view(page);
+    ok('사진: 어울리는 순서로 줄을 세우고 1위를 씌운다', /^s\d#1\* s\d#2 s\d#3/.test(v.rail) && /추천 1위/.test(v.info) && /톤에 어울리는 순서예요/.test(v.tone), { rail: v.rail, tone: v.tone, label: v.label, info: v.info });
+    ok('사진: 결과 한 문장', /^눈이 \d\.\d% 작아 보여요$/.test(v.line) && /달라 보여요 · 눈동자 11\.7 → \d+\.\d\smm/.test(v.sub), v.line + ' / ' + v.sub);
+    ok('사진: 옆으로 넘치지 않는다', v.sw <= v.cw, { sw: v.sw, cw: v.cw });
+    await page.screenshot({ path: 'out/nu_' + tag + '_1photo.png' });
+    const first = v.rail;
+    // 도수를 0으로: 도수 없음, 그대로
+    const box = await page.locator('#hudSlide').boundingBox();
+    await page.mouse.click(box.x + 4, box.y + box.height / 2); await page.waitForTimeout(900);
+    v = await view(page);
+    ok('사진: 막대를 맨 왼쪽으로', v.rx === '0.00' && v.line === '눈 크기가 거의 그대로예요' && await page.evaluate(() => document.getElementById('hudRxWord').textContent === '도수 없음' && document.getElementById('hudPlus').disabled), v.rx + ' / ' + v.line + ' / ' + v.sub);
+    await page.mouse.click(box.x + box.width - 4, box.y + box.height / 2); await page.waitForTimeout(900);
+    v = await view(page);
+    ok('사진: 막대를 맨 오른쪽으로', v.rx === '\u221212.00' && await page.evaluate(() => document.getElementById('hudMinus').disabled && document.getElementById('heroPill').getAttribute('data-level') === '4'), v.rx + ' / ' + v.line + ' / ' + v.sub);
+    await page.screenshot({ path: 'out/nu_' + tag + '_2strong.png' });
+    await page.focus('#hudSlide');
+    for (let i = 0; i < 32; i++) await page.keyboard.press('ArrowLeft');
+    await page.waitForTimeout(1400);
+    v = await view(page);
+    ok('사진: 글쇠로 −4.00까지, 1위 테는 그대로 씌워져 있다', v.rx === '\u22124.00' && /#1\*/.test(v.rail), v.rail);
+    // 직접 고르기
+    await page.locator('#hudRail button').nth(5).click(); await page.waitForTimeout(800);
+    v = await view(page);
+    const picked = v.label;
+    ok('사진: 여섯 번째 테를 직접 고른다(번호표가 없는 순위는 말하지 않는다)', /^(\S+ ){5}s\d\*/.test(v.rail) && !/추천/.test(v.info) && /폭이/.test(v.info), v.label + ' / ' + v.info);
+    await page.screenshot({ path: 'out/nu_' + tag + '_3picked.png' });
+    // 사진을 다시 올려도(얼굴 색을 다시 재도) 직접 고른 테는 그대로
+    await upload(page);
+    v = await view(page);
+    ok('사진: 다시 올려도 직접 고른 테는 그대로', v.label === picked && /#1/.test(v.rail), v.rail);
+    // 더보기: 기본 모양을 고르면 줄에는 눌린 것이 없고 이름과 색 단추가 나온다
+    await page.click('#hudMore'); await page.waitForTimeout(600);
+    const geo = await page.evaluate(() => { const w = document.getElementById('sheet').getBoundingClientRect(), sc = document.getElementById('screen').getBoundingClientRect(); return { sheet: [w.left, w.top, w.width, w.height].map(Math.round), screen: [sc.width, sc.height].map(Math.round), vw: innerWidth, vh: innerHeight }; });
+    ok('사진: 더보기가 열린다', geo.sheet[3] > 200 && geo.screen[1] >= 150, geo);
+    await page.screenshot({ path: 'out/nu_' + tag + '_4sheet.png' });
+    await page.locator('#frameGrid button').first().scrollIntoViewIfNeeded();
+    await page.locator('#frameGrid button').first().click(); await page.waitForTimeout(600);
+    await page.click('#sheetClose'); await page.waitForTimeout(400);
+    v = await view(page);
+    ok('사진: 기본 모양을 고르면 이름과 색 단추', !/\*/.test(v.rail) && v.swatches > 0 && v.info === '', { label: v.label, swatches: v.swatches });
+    await page.screenshot({ path: 'out/nu_' + tag + '_5base.png' });
+    await done(s, 'photo');
+  },
+  /* 화면을 떠났다가 돌아오기 */
+  async away() {
+    const s = await open(FAKE);
+    const page = s.page;
+    await bootOut(page, 120000); await page.waitForTimeout(600);
+    const hide = on => page.evaluate(on => { Object.defineProperty(document, 'hidden', { get: () => on, configurable: true }); Object.defineProperty(document, 'visibilityState', { get: () => (on ? 'hidden' : 'visible'), configurable: true }); document.dispatchEvent(new Event('visibilitychange')); }, on);
+    await hide(true); await page.waitForTimeout(400);
+    let v = await view(page);
+    ok('떠남: 카메라를 끄고 안내 화면', !v.live && v.gate && /화면을 떠나서/.test(v.msg) && !v.sample, v.title + ' / ' + v.msg);
+    await hide(false);
+    await page.waitForFunction(() => { const st = window.Live.stats(); return st && st.frames > 10 && document.getElementById('gate').hidden; }, null, { timeout: 60000 });
+    v = await view(page);
+    ok('돌아옴: 누르지 않아도 다시 카메라 화면', v.live && !v.gate && v.status === '', v.status);
+    // 사진을 보다가 켠 카메라는, 떠났다 돌아와도 다시 켜진다(그 사이에는 보던 사진)
+    await page.click('#hudMore'); await page.waitForTimeout(400);
+    await upload(page);
+    await page.click('#sheetClose'); await page.waitForTimeout(300);
+    v = await view(page);
+    ok('사진으로 바꾸면 카메라는 꺼지고 왼쪽 위에 단추 둘', !v.live && v.pills.join('|') === '카메라 켜기|사진 바꾸기' && !v.gate, v.pills);
+    await page.screenshot({ path: 'out/nu_away_photo.png' });
+    await page.click('#hudCam');
+    await page.waitForFunction(() => { const st = window.Live.stats(); return st && st.frames > 10; }, null, { timeout: 60000 });
+    await hide(true); await page.waitForTimeout(400);
+    v = await view(page);
+    ok('떠남(사진에서 켠 카메라): 보던 사진으로', !v.live && !v.gate && v.now === '내 사진', v.now);
+    await hide(false);
+    await page.waitForFunction(() => { const st = window.Live.stats(); return st && st.frames > 10; }, null, { timeout: 60000 });
+    ok('돌아옴: 다시 카메라', (await view(page)).live);
+    await done(s, 'away');
+  },
+  /* 얼굴이 안 보이는 영상 */
+  async noface() {
+    const s = await open(FAKE.slice(0, 2).concat('--use-file-for-fake-video-capture=' + (process.env.NOFACE || '/tmp/cam/noface.mjpeg')));
+    const page = s.page;
+    await bootOut(page, 120000); await page.waitForTimeout(900);
+    const v = await view(page);
+    ok('얼굴 없음: 카메라 화면에서 얼굴을 비춰 달라고 알린다', v.live && !v.gate && /얼굴을 화면 가운데에/.test(v.chip) && !/#1/.test(v.rail) && v.tone === '', { chip: v.chip, rail: v.rail, line: v.line });
+    await page.screenshot({ path: 'out/nu_noface.png' });
+    await done(s, 'noface');
   }
-  await page.click('#hudMore'); await page.waitForTimeout(500); await shot('7sheet');
-  console.log('sheet', JSON.stringify(await page.evaluate(() => { const w = document.getElementById('sheet').getBoundingClientRect(), s = document.getElementById('screen').getBoundingClientRect(); return { sheet: [w.left, w.top, w.width, w.height].map(Math.round), screen: [s.width, s.height].map(Math.round) }; })));
-  await page.click('#sheetClose'); await page.waitForTimeout(300);
-  console.log(logs.join('\n') || 'no console errors');
-  await browser.close();
-})().catch(e => { console.error('FAILED', e); process.exit(1); });
+};
+
+(async () => {
+  const want = process.argv.slice(2);
+  for (const name of (want.length ? want : Object.keys(cases))) {
+    if (!cases[name]) { console.log('모르는 시험: ' + name); fail++; continue; }
+    try { await cases[name](); } catch (e) { fail++; console.log('FAIL ' + name + ': ' + String(e && e.message || e).split('\n')[0]); }
+  }
+  console.log(fail ? fail + '개 실패' : '모두 통과');
+  process.exit(fail ? 1 : 0);
+})();
