@@ -1364,8 +1364,17 @@
     ctx.restore();
   }
   /* 화면과 같은 모양의 세로 카드: 머리띠 → 인화지(쓰기 전후 사진 + 결과 스티커) → 고른 조건 */
+  /* 저장하는 결과 카드는 두 눈을 견주어 보는 그림이다. 새 화면의 카메라는 장면 전체를 보여 주지만(확대 없음), 카드에는 전처럼 얼굴 둘레(4:5)만 담는다 */
+  function shareCrop() {
+    if (!(SIMPLE && photo.kind === 'camera')) return currentCrop();
+    var g = photo.geom, W = photo.canvas.width, H = photo.canvas.height;
+    var faceW = Math.hypot(g.faceR.x - g.faceL.x, g.faceR.y - g.faceL.y);
+    if (!(faceW > g.pdPx * 1.4)) faceW = g.pdPx * 2.2;
+    var w = Math.min(W, faceW * 1.9, H * 0.8), hh = w / 0.8;
+    return { x: clamp(g.mid.x - w / 2, 0, W - w), y: clamp(g.mid.y - hh * 0.42, 0, H - hh), w: w, h: hh };
+  }
   function buildShareCanvas() {
-    var crop = currentCrop(), stacked = crop.w / crop.h > 1.4, s = sim.summary, v = Sim.verdict(s.minif);
+    var crop = shareCrop(), stacked = crop.w / crop.h > 1.4, s = sim.summary, v = Sim.verdict(s.minif);
     var W = 1080, M = 48, pad = 18, gap = 12, capH = 176;
     var innerW = W - 2 * M - 2 * pad;
     var pw = stacked ? innerW : Math.round((innerW - gap) / 2), ph = Math.round(pw * crop.h / crop.w);
@@ -1442,7 +1451,7 @@
     ctx.fillText(note, tx, capY + 142);
 
     var by = printY + printH + 60;
-    var spec = tagText() + ' · ' + sim.frame.name;
+    var spec = tagText() + ' · ' + (SIMPLE ? simpleName(sim.frame) : sim.frame.name);
     ctx.fillStyle = CARD.ink; fitFont(ctx, spec, '800', 30, W - 2 * M, 18);
     ctx.fillText(spec, M, by);
     var more = '렌즈 가장자리 두께 ' + s.etMax.toFixed(1) + ' mm · 렌즈 무게 ' + s.mass.toFixed(1) + ' g · 렌즈와 눈 사이 ' + mmText(vdNow()) + ' mm';
@@ -1953,10 +1962,15 @@
     if (f.product) { state.frameScale = 1; $('frameSize').value = '1'; }     // 실제 상품은 표의 치수 그대로
     buildSwatches(); drawThumbs(); railSync(); schedule();
   }
-  function buildRail() {                     // 매장 안경테만. 기본 모양은 더보기의 안경테 칸에 있다
+  /* 새 화면에서 안경테를 부르는 이름: 제품명과 가격 대신 간단한 이름 하나(12/28). 매장 안경테가 아니면 원래 이름 */
+  function simpleName(frame) {
+    var p = Goods.byId(frame.id);
+    return p ? (p.short || p.kind || p.brand + ' ' + p.model) : frame.name;
+  }
+  function buildRail() {                     // 매장 안경테만
     var rail = $('hudRail');
     Goods.LIST.forEach(function (p) {
-      var name = p.brand + ' ' + p.model;
+      var name = p.short || p.kind || p.brand + ' ' + p.model;
       var pic = p.thumb ? h('img', { src: p.thumb, alt: '' }) : h('canvas', { width: '132', height: '66' });
       rail.appendChild(h('button', { type: 'button', class: 'rail-btn rail-photo', 'data-id': p.id, 'data-name': name, 'aria-pressed': 'false', 'aria-label': name, title: name }, [pic]));
       if (!p.thumb) Render.drawThumb(pic, Frames.byId(p.id), p.color);
@@ -1969,24 +1983,13 @@
     if (rail.scrollTo) rail.scrollTo({ left: left, behavior: calmMotion() ? 'auto' : 'smooth' }); else rail.scrollLeft = left;
   }
   function railSync() {
-    var frame = Frames.byId(state.frameId), onBtn = null, row = null, place = 0;
+    var frame = Frames.byId(state.frameId), onBtn = null;
     Array.prototype.forEach.call($('hudRail').children, function (b) {
       var on = b.getAttribute('data-id') === state.frameId;
       b.setAttribute('aria-pressed', String(on));
       if (on) onBtn = b;
     });
-    (recoRows || []).forEach(function (r, i) { if (r.id === frame.id) { row = r; place = i + 1; } });
-    var p = Goods.byId(frame.id), bits = [];
-    $('hudLabel').textContent = p ? p.brand + ' ' + p.model : frame.name;
-    if (p) {
-      if (row) {
-        if (place <= 3) bits.push('추천 ' + place + '위');
-        if (row.color >= 0.8) bits.push('색이 어울려요');
-        bits.push(row.fit === 'good' ? '폭이 맞아요' : (row.fit === 'wide' ? '폭이 조금 넓어요' : '폭이 조금 좁아요'));
-      } else if (p.kind) bits.push(p.kind);
-      if (p.price) bits.push(won(p.price));
-    }
-    $('hudInfo').textContent = bits.join(' · ');
+    $('hudLabel').textContent = simpleName(frame);       // 줄 아래에는 간단한 이름 하나만. 추천 순위는 그림 위의 숫자로 보인다
     var colors = $('hudColors');
     colors.textContent = '';
     if (!frame.product) frame.colors.forEach(function (key) {
@@ -2015,6 +2018,16 @@
     if (photo) { if ($('deep').open && on) renderDeep(); paint(); paintRanges(); }
     if (!on) railSync();                    // 닫혀 있던 동안 바뀐 테가 줄 가운데에 오게(휴대폰에서는 더보기가 줄을 가린다)
   }
+  /* 오른쪽 도수 칸은 더보기 단추 아래에서 아래 단추 묶음(결과 한 줄부터) 위까지를 쓴다. 묶음의 높이는 화면과 내용에 따라 달라지므로 재서 넣고,
+     돌려 세운 막대의 길이도 그 칸에 남은 높이에 맞춘다 */
+  function hudMeasure() {
+    var hud = $('hud'), hb = $('hudBottom'), first = null, i;
+    if (!hb.offsetHeight) return;
+    for (i = 0; i < hb.children.length && !first; i++) if (hb.children[i].offsetHeight) first = hb.children[i];
+    hud.style.setProperty('--hud-bottom-h', (hb.offsetHeight - (first ? first.offsetTop : 0)) + 'px');
+    var slot = $('hudSlide').parentNode;
+    if (slot.clientHeight) hud.style.setProperty('--rx-len', slot.clientHeight + 'px');
+  }
   function hudSync() {
     if (!SIMPLE) return;
     var r = state.rx.R, mag = -r.S, before = $('viewer').getAttribute('data-show') === 'before', slide = $('hudSlide');
@@ -2023,7 +2036,7 @@
     paintRange(slide);
     $('hudRxWord').textContent = mag < 0.125 ? '도수 없음' : (mag < 3 ? '가벼운 편' : (mag < 5 ? '중간' : (mag < 7 ? '높은 편' : '아주 높은 편')));     // 더보기의 도수 단추(−2·−4·−6·−8)와 같은 말
     $('hudPlus').disabled = mag <= 0; $('hudMinus').disabled = mag >= 12;
-    $('hudAstig').textContent = r.C ? '난시 ' + fmtNum(r.C) : '난시';
+    $('hudAstig').textContent = r.C ? '난시\n' + fmtNum(r.C) : '난시';             // 세로 칸이 좁아서 두 줄로(white-space: pre-line)
     $('hudAxMinus').disabled = $('hudAxPlus').disabled = !r.C;
     /* 왼쪽 위 단추는 사진을 보고 있을 때만 나온다(카메라를 보는 중에는 화면을 비워 둔다) */
     var mine = !live && !!photo && photo.kind === 'user';
@@ -2050,10 +2063,13 @@
     document.addEventListener('visibilitychange', camBack);
     tap('hudBefore', function () { stopBlink(); toggleBlink(); });
     tap('hudShot', saveImage);
+    if (window.ResizeObserver) { var ro = new ResizeObserver(hudMeasure); ro.observe($('hudBottom')); ro.observe($('hudSlide').parentNode); }
+    window.addEventListener('resize', hudMeasure);
+    hudMeasure();
     tap('hudMore', function () { setSheet(true); });
     tap('sheetClose', function () { setSheet(false); });
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && sheetOpen()) setSheet(false); });
-    $('hudSlide').addEventListener('input', function (e) { stepRx('S', -(+e.target.value) - state.rx.R.S); });     // 막대: 오른쪽으로 갈수록 높은 도수
+    $('hudSlide').addEventListener('input', function (e) { stepRx('S', -(+e.target.value) - state.rx.R.S); });     // 막대: 위로 올릴수록 높은 도수(가로 막대를 돌려 세웠다)
     tap('hudMinus', function () { stepRx('S', -0.25); });
     tap('hudPlus', function () { stepRx('S', 0.25); });
     tap('hudCylMinus', function () { stepRx('C', -0.25); });
