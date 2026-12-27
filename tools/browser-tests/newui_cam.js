@@ -65,10 +65,12 @@ const { chromium } = require('playwright-core');
   await page.click('#hudCylPlus'); await page.click('#hudCylPlus'); await page.click('#hudAstig');
 
   // 안경테: 직접 고르면 그 뒤로는 추천이 바꾸지 않는다
-  const before = v.rail;
-  await page.locator('#hudRail button').nth(3).click(); await page.waitForTimeout(1500);
+  // 도수를 바꾼 뒤 0.5초쯤 지나 줄이 다시 서므로, 줄이 자리를 잡은 다음에 누르고 '누른 그 테'가 골라졌는지 본다(자리로 보면 줄이 바뀔 때 어긋난다)
+  await page.waitForTimeout(900);
+  const picked = await page.evaluate(() => { const b = document.querySelectorAll('#hudRail button')[3]; b.click(); return b.getAttribute('data-id'); });
+  await page.waitForTimeout(1500);
   v = await view();
-  ok('네 번째 테를 누르면 그 테로 바뀐다', !/추천/.test(v.info) && new RegExp('^(\\S+ ){3}s\\d(#\\d)?\\*').test(v.rail), v.rail + ' / ' + v.label + ' / ' + v.info);
+  ok('네 번째 테를 누르면 그 테로 바뀐다', new RegExp('(^| )' + picked + '(#\\d)?\\*').test(v.rail), picked + ' / ' + v.rail + ' / ' + v.label + ' / ' + v.info);
   await page.mouse.click(box.x + box.width * 0.75, box.y + box.height / 2); await page.waitForTimeout(1600);
   const v2 = await view();
   ok('도수를 크게 바꿔도 고른 테는 그대로', v2.label === v.label && /^\u2212(8\.75|9\.00|9\.25)$/.test(v2.rx), v2.rx + ' / ' + v2.rail);

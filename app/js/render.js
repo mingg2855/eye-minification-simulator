@@ -22,7 +22,8 @@
    *   렌즈 광학 중심은 (머리 기준으로) 눈동자 바로 앞에 둔다. */
   function frameLayout(geom, frame, fit) {
     var s = 1 / geom.mmPerPx, roll = geom.roll, cr = Math.cos(roll), sr = Math.sin(roll);
-    var k = (fit && fit.scale) || 1, A = frame.A * k, B = frame.B * k, DBL = frame.DBL;
+    /* 사진에서 오려 낸 그림(tex)이 있는 테는 그림 한 장이 통째로 커지고 작아지므로 코걸이 폭도 같은 비율로 바뀐다. */
+    var k = (fit && fit.scale) || 1, A = frame.A * k, B = frame.B * k, DBL = frame.tex ? frame.DBL * k : frame.DBL;
     var half = (A + DBL) / 2, cy = fit && fit.dy != null ? fit.dy : 3;
     var mid = geom.mid, pose = geom.pose;
     var ax = cr, ay = sr, bx = -sr, by = cr, ox = 0, oy = 0;
@@ -217,6 +218,8 @@
     var acetate = rim.type === 'acetate', brow = rim.type === 'brow', none = rim.type === 'none';
     var frontCol = (acetate || brow) ? col : (col.kind === 'metal' ? col : metalCol);
     var yTop = cy - B / 2 - 4, yBot = cy + B / 2 + 4;
+    /* 매장 안경테는 사진에서 오려 낸 앞면 그림(shop.js 의 tex)을 그대로 올린다. 그림이 아직 풀리지 않았으면 아래의 선 그림이 나온다. */
+    var tex = frame.tex && frame.tex.img ? frame.tex : null, tk = lay.scale || 1;
 
     ctx.save();
     ctx.transform(lay.m[0] * s, lay.m[1] * s, lay.m[2] * s, lay.m[3] * s, lay.org.x, lay.org.y);     // 안경면(mm) → 화면(px)
@@ -235,12 +238,13 @@
         var lz = lay.lenses[key], side = lz.side, t = o.temples[key];
         if (!t) return;
         var st = { x: lz.cx + lz.end[0] + side * 2.6, y: cy + lz.end[1] };
+        if (tex) st = { x: side * (tex.end[0] - 1.6) * tk, y: cy + tex.end[1] * tk };      // 그림 속 엔드피스 끝의 조금 안쪽에서 나온다
         var en = lay.toMm(t.x, t.y);
         if (side * en.x < side * st.x + 1.2) return;
-        var ey = st.y + (en.y - st.y) * 0.55, h1 = (acetate || brow) ? 3.2 : 1.5, h2 = h1 * 0.55, ex = en.x + side * 1.5;
+        var ey = st.y + (en.y - st.y) * 0.55, h1 = tex ? tex.templeH * tk : ((acetate || brow) ? 3.2 : 1.5), h2 = h1 * 0.55, ex = en.x + side * 1.5;
         ctx.beginPath();
         ctx.moveTo(st.x, st.y - h1 / 2); ctx.lineTo(ex, ey - h2 / 2); ctx.lineTo(ex, ey + h2 / 2); ctx.lineTo(st.x, st.y + h1 / 2); ctx.closePath();
-        ctx.fillStyle = base(); ctx.fill();
+        ctx.fillStyle = tex ? 'rgb(' + tex.temple.join(',') + ')' : base(); ctx.fill();
         var tg = ctx.createLinearGradient(st.x, 0, ex, 0);
         tg.addColorStop(0, 'rgba(0,0,0,0.05)'); tg.addColorStop(1, 'rgba(0,0,0,0.38)');
         ctx.fillStyle = tg; ctx.fill();
@@ -300,6 +304,25 @@
         ctx.beginPath(); ctx.ellipse(0, 0, 2.0, 3.8, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
         ctx.restore();
       });
+    }
+
+    /* 4-가. 사진에서 오려 낸 앞면: 얼굴에 지는 그림자(미리 문대 둔 작은 그림)를 먼저 그리고 그 위에 올린다 */
+    if (tex) {
+      var tw = tex.w / tex.s * tk, thh = tex.h / tex.s * tk, tx = -tex.cx / tex.s * tk, ty = cy - tex.cy / tex.s * tk;
+      ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+      var shd = tex.sh;
+      if (o.shadow && shd && shd.img) {
+        ctx.globalAlpha = 0.36 * (shd.a || 1);
+        ctx.drawImage(shd.img, tx - shd.pad * tk, ty - shd.pad * tk + 1.1, shd.w / shd.s * tk, shd.h / shd.s * tk);
+        ctx.globalAlpha = 1;
+      }
+      /* 비치는 테는 그림의 색이 '빛이 통과하는 비율'이다: 아래 얼굴에 곱하고, 반짝임만 그 위에 얹는다 */
+      if (tex.mode === 'multiply') ctx.globalCompositeOperation = 'multiply';
+      ctx.drawImage(tex.img, tx, ty, tw, thh);
+      ctx.globalCompositeOperation = 'source-over';
+      if (tex.hi && tex.hi.img) ctx.drawImage(tex.hi.img, tx, ty, tw, thh);
+      ctx.restore();
+      return;
     }
 
     /* 4. 그림자를 켜고 앞면을 그린다 */
