@@ -382,15 +382,22 @@
     c.slow = avg > 50 ? c.slow + 1 : 0;
     if (c.slow >= 4) {
       var changed = true;
+      /* 먼저 얼굴 찾기를 덜 자주 한다(2장면에 한 번, 3장면에 한 번). 그리는 화소를 줄이면 화면이 흐려지므로,
+         그렇게 하고도 1초에 12장면이 안 나올 때만 줄인다(12/28: 전에는 16장면 아래면 바로 줄였다) */
       if (c.every < 2) c.every = 2;
-      else if (avg > 62 && canShrink(0.75)) c.k = 0.75;
       else if (avg > 62 && c.every < 3) c.every = 3;
-      else if (avg > 70 && canShrink(0.5)) c.k = 0.5;
+      else if (avg > 84 && canShrink(0.75)) c.k = 0.75;
+      else if (avg > 110 && canShrink(0.5)) c.k = 0.5;
       else changed = false;
       if (changed) { c.slow = 0; c.calm = 0; c.nR = 0; c.nD = 0; }
       return;
     }
-    if (c.every > 1 && c.msRest + c.msDet / (c.every - 1) < 34) {
+    /* 여유가 생기면 되돌린다. 줄였던 화소부터(처음 켤 때 잠깐 느렸던 탓에 내내 흐린 화면으로 남지 않게. 오르내리기를 되풀이하지 않도록 두 번까지만),
+       그다음에 얼굴 찾기 횟수. 그리는 시간은 화소 수에 비례한다고 보고 어림한다 */
+    var up = c.k < 0.75 ? 0.75 : 1, grow = (up * up) / (c.k * c.k);
+    if (c.k < 1 && (c.ups || 0) < 2 && c.msRest * grow + c.msDet / c.every < 40) {
+      if (++c.calm >= 90) { c.k = up; c.ups = (c.ups || 0) + 1; c.calm = 0; c.slow = 0; c.nR = 0; c.nD = 0; }
+    } else if (c.k >= 1 && c.every > 1 && c.msRest + c.msDet / (c.every - 1) < 34) {
       if (++c.calm >= 90) { c.every--; c.calm = 0; c.nR = 0; c.nD = 0; }
     } else c.calm = 0;
   }

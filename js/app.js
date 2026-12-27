@@ -365,13 +365,23 @@
     hudSync();
   }
 
+  /* 새 화면의 카메라: 확대하지 않는다(12/28). 기본 카메라처럼 카메라가 보낸 장면 전체를 그대로 보여 준다.
+     두 장을 나란히 놓는 넓은 화면과 더보기를 연 동안에만 칸을 채우는데, 이때도 장면의 짧은 쪽은 다 보이는 크기까지만이고
+     (전체 화면으로 볼 때와 같은 배율), 얼굴이 칸 밖으로 나가지 않게 보여 주는 자리만 옮긴다. */
+  function cameraRect() {
+    var W = photo.canvas.width, H = photo.canvas.height;
+    if (viewMode() !== 'side' && !sheetOpen()) return { x: 0, y: 0, w: W, h: H };
+    var ar = paneAr(), w = Math.min(W, H * ar), hh = Math.min(H, w / ar), g = photo.geom, lost = photo.detecting;
+    return { x: clamp((lost ? W / 2 : g.mid.x) - w / 2, 0, W - w), y: clamp((lost ? H / 2 : g.mid.y) - hh * 0.46, 0, H - hh), w: w, h: hh };
+  }
   function cropRect(zoom) {
+    if (SIMPLE && photo.kind === 'camera') return cameraRect();
     var g = photo.geom, W = photo.canvas.width, H = photo.canvas.height;
     var faceW = Math.hypot(g.faceR.x - g.faceL.x, g.faceR.y - g.faceL.y);
     if (!(faceW > g.pdPx * 1.4)) faceW = g.pdPx * 2.2;
     var ar, w, cy;
     if (SIMPLE) {
-      /* 화면을 가득 채운다. 아래쪽은 단추들이 덮으므로 눈높이를 위쪽 36% 자리에 두고, 머리 전체가 단추 위에 들어오게 넉넉히 잡는다.
+      /* 올린 사진: 화면을 가득 채운다. 아래쪽은 단추들이 덮으므로 눈높이를 위쪽 36% 자리에 두고, 머리 전체가 단추 위에 들어오게 넉넉히 잡는다.
          사진이 그만큼 크지 않으면 조금(20%까지) 당겨 잡고, 그래도 모자란 곳은 drawPane 이 가장자리 색으로 채운다 */
       ar = paneAr();
       var open = sheetOpen(), eyeAt = open ? 0.46 : 0.36, w0 = faceW * Math.max(1.7, (open ? 1.9 : 2.6) * ar), h0 = w0 / ar;
@@ -400,8 +410,10 @@
   }
   function drawPane(cv, src, crop) {
     var cssW = cv.parentNode.clientWidth || 320;
-    var dpr = clamp(window.devicePixelRatio || 1, 1, 2);
-    var w = Math.max(160, Math.round(Math.min(cssW * dpr, crop.w * 1.5)));
+    /* 그림은 한 번만 늘이거나 줄인다. 화면이 더 촘촘하면 원래 화소 그대로 그려 두고 늘이는 일은 브라우저에 맡기고(두 번 늘이면 흐려진다),
+       원본이 더 촘촘할 때만 여기서 화면 화소 수에 맞춰 줄인다 */
+    var dpr = clamp(window.devicePixelRatio || 1, 1, 3);
+    var w = Math.max(160, Math.round(Math.min(cssW * dpr, crop.w)));
     var hh = Math.max(2, Math.round(w * crop.h / crop.w));
     if (cv.width !== w || cv.height !== hh) { cv.width = w; cv.height = hh; }
     var ctx = cv.getContext('2d');
@@ -421,9 +433,21 @@
     if (xl > 0) ctx.drawImage(cv, xl, 0, 2, hh, 0, 0, xl + 1, hh);
     if (xr < w) ctx.drawImage(cv, xr - 2, 0, 2, hh, xr - 1, 0, w - xr + 1, hh);
   }
+  /* 새 화면: 장면 전체를 보여 주면 세로로 남는 곳이 생길 수 있다(가로로 긴 PC 카메라를 세로로 긴 창에서 볼 때 등).
+     그림이 아래 단추들 위의 빈 곳보다 낮으면 그 빈 곳의 가운데에 두고, 아니면 맨 위에 붙인다(남는 곳과 그림 아래쪽은 단추들이 덮는다). */
+  var fitTopNow = -1;
+  function fitTop(crop) {
+    var p = $('paneAfter'), pw = p.clientWidth, ph = p.clientHeight, top = 0;
+    if (pw > 0 && ph > 0 && viewMode() === 'blink' && !sheetOpen()) {
+      var dh = Math.min(ph, pw * crop.h / crop.w), free = ph - $('hudBottom').offsetHeight;
+      if (dh < free) top = Math.round((free - dh) / 2);
+    }
+    if (top !== fitTopNow) { fitTopNow = top; $('viewer').style.setProperty('--fit-top', top + 'px'); }
+  }
   function paint() {
     if (!photo || !beforeCanvas.width) return;
     var crop = currentCrop();
+    if (SIMPLE) fitTop(crop);
     $('viewer').style.setProperty('--ar', (crop.w / crop.h).toFixed(4));
     drawPane($('cvBefore'), beforeCanvas, crop);
     drawPane($('cvAfter'), afterCanvas, crop);
@@ -1142,8 +1166,10 @@
      그래서 범위를 붙잡아 두고, 얼굴이 가운데에서 꽤 벗어나거나 크기가 많이 달라졌을 때만 부드럽게 다시 맞춘다. */
   function liveCrop(dt) {
     var W = photo.canvas.width, H = photo.canvas.height, zoom = viewZoom(), far = liveFaceAr(), key = zoom + ':' + far + ':' + W + 'x' + H, c = live.crop;
+    if (SIMPLE) key += ':' + viewMode() + (sheetOpen() ? ':s' : '');
     if (photo.detecting) {
       if (c && live.key === key) return;                         // 얼굴을 놓친 동안에는 보던 범위 그대로
+      if (SIMPLE) { live.crop = cameraRect(); live.key = key; live.follow = true; return; }
       var ar = zoom === 'eyes' ? 2.4 : far, w = Math.min(W, H * ar), hh = w / ar;
       live.crop = { x: (W - w) / 2, y: (H - hh) / 2, w: w, h: hh }; live.key = key; live.follow = true;
       return;

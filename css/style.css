@@ -604,7 +604,7 @@ html[data-ui="simple"] .screen { display: block; position: fixed; inset: 0; back
 html[data-ui="simple"] .print { position: absolute; inset: 0; display: block; padding: 0; border-radius: 0; background: none; box-shadow: none; }
 html[data-ui="simple"] .viewer { width: 100% !important; height: 100%; max-width: none !important; margin: 0 !important; gap: 2px; grid-auto-rows: 100%; }
 html[data-ui="simple"] .pane { aspect-ratio: auto; height: 100%; border-radius: 0; background: #0d1022; }
-html[data-ui="simple"] .pane canvas { object-fit: cover; }
+html[data-ui="simple"] .pane canvas { object-fit: contain; object-position: 50% var(--fit-top, 0px); }   /* 카메라 장면 전체를 자르지 않고 보여 준다. 남는 곳은 아래로 */
 html[data-ui="simple"] .viewer[data-mode="adjust"] .pane canvas { object-fit: contain; }
 html[data-ui="simple"] .tag { left: 12px; top: calc(max(12px, env(safe-area-inset-top)) + 46px); }
 html[data-ui="simple"] .viewer[data-mode="blink"] .tag { display: none; }
