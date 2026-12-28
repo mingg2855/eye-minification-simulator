@@ -376,6 +376,25 @@
     var ar = paneAr(), w = Math.min(W, H * ar), hh = Math.min(H, w / ar), g = photo.geom, lost = photo.detecting;
     return { x: clamp((lost ? W / 2 : g.mid.x) - w / 2, 0, W - w), y: clamp((lost ? H / 2 : g.mid.y) - hh * 0.46, 0, H - hh), w: w, h: hh };
   }
+  /* 찍은 뒤 화면(12/28): 멈춘 장면에서 얼굴과 안경만 크게 보여 준다. 머리카락 위부터 턱 아래까지, 좌우는 귀와 안경다리까지.
+     한 장만 보는 화면(휴대폰)에서는 그림을 안경 정보 칸 위쪽에 꽉 채우고(칸의 둥근 모서리 밑으로 조금 들어간다),
+     두 장을 나란히 보는 넓은 화면에서는 칸 전체에 채우되 얼굴이 아래 가운데의 정보 칸에 가리지 않게 위쪽에 둔다.
+     멈춰 둔 원본 장면에서 그 범위를 바로 그리므로(paint) 화면에 맞게 한 번만 늘어난다. 너무 멀리 있는 얼굴은 3배까지만 당긴다. */
+  var SHOT_TUCK = 24;
+  function shotRect() {
+    var W = photo.canvas.width, H = photo.canvas.height, g = photo.geom;
+    var p = $('paneAfter'), pw = p.clientWidth || 320, ph = p.clientHeight || 480, panel = $('shotPanel').offsetHeight || 0;
+    var side = viewMode() === 'side';
+    var boxH = side ? ph : Math.max(160, ph - panel + SHOT_TUCK);              // 그림이 놓이는 높이(화면 화소)
+    var seeH = Math.max(120, side ? ph - panel - 30 : boxH - SHOT_TUCK);       // 그중 정보 칸에 가리지 않는 높이
+    var faceW = Math.hypot(g.faceR.x - g.faceL.x, g.faceR.y - g.faceL.y);
+    if (!(faceW > g.pdPx * 1.4)) faceW = g.pdPx * 2.2;
+    var headW = faceW * 1.45, up = faceW * 1.0, down = faceW * 0.9;           // 눈높이에서 위로(머리카락), 아래로(턱)
+    var k = Math.max(headW / pw, (up + down) / seeH, Math.min(W, H) / 3 / pw); // 원본 화소 ÷ 화면 화소
+    k = Math.min(k, W / pw, H / boxH);                                         // 장면보다 넓게는 못 잡는다
+    var w = pw * k, hh = boxH * k, spare = Math.max(0, seeH * k - up - down);
+    return { x: clamp(g.mid.x - w / 2, 0, W - w), y: clamp(g.mid.y - up - spare / 2, 0, H - hh), w: w, h: hh };
+  }
   function cropRect(zoom) {
     if (SIMPLE && photo.kind === 'camera') return cameraRect();
     var g = photo.geom, W = photo.canvas.width, H = photo.canvas.height;
@@ -406,6 +425,7 @@
   }
   function currentCrop() {
     if (adjust) return adjust.crop;
+    if (shot && SIMPLE && photo.kind === 'camera' && !photo.detecting) return shotRect();   // 찍은 뒤: 얼굴과 안경만
     if (live && live.crop && photo.kind === 'camera') return live.crop;
     if (photo.detecting) return { x: 0, y: 0, w: photo.canvas.width, h: photo.canvas.height };
     return cropRect(viewZoom());
@@ -440,7 +460,7 @@
   var fitTopNow = -1;
   function fitTop(crop) {
     var p = $('paneAfter'), pw = p.clientWidth, ph = p.clientHeight, top = 0;
-    if (pw > 0 && ph > 0 && viewMode() === 'blink' && !sheetOpen()) {
+    if (pw > 0 && ph > 0 && viewMode() === 'blink' && !sheetOpen() && !(shot && photo.kind === 'camera')) {   // 찍은 뒤의 얼굴 그림은 맨 위부터 정보 칸까지 채운다
       var dh = Math.min(ph, pw * crop.h / crop.w), free = ph - $('hudBottom').offsetHeight;
       if (dh < free) top = Math.round((free - dh) / 2);
     }
@@ -1111,6 +1131,7 @@
   /* 카메라를 끄고 단추들을 사진 모드로 돌려놓는다. 무엇을 보여 줄지는 부른 쪽이 정한다 */
   function endLive() {
     if (!live) return null;
+    if (shot) endShot();                              // 카메라가 꺼지면(화면을 떠남, 끄기) 찍은 뒤 화면도 닫는다
     var was = live;
     live = null;
     Live.stop();
@@ -2074,14 +2095,24 @@
     setHidden($('shotSave'), !saver);
     $('shotBack').textContent = live ? '다시 찍기' : '돌아가기';
     setHidden($('shotPanel'), false);
+    if (photo.kind === 'camera') paint();             // 멈춘 장면에서 얼굴과 안경만 크게 다시 그린다(shotRect). 정보 칸의 높이를 재야 하므로 칸을 띄운 뒤에
     try { $('shotBack').focus({ preventScroll: true }); } catch (e) { /* 초점을 못 옮겨도 된다 */ }
+  }
+  function shotRepaint() {                           // 칸의 크기가 바뀌는 동안(더보기를 여닫을 때 등) 얼굴 그림을 칸에 맞춰 다시 그린다
+    var t0 = Date.now();
+    (function step() {
+      if (!shot || !photo || photo.kind !== 'camera') return;
+      paint();
+      if (Date.now() - t0 < 450) window.requestAnimationFrame(step);
+    })();
   }
   function endShot() {
     if (!shot) return;
     shot = null;
     document.documentElement.removeAttribute('data-shot');
     setHidden($('shotPanel'), true);
-    if (!live && photo) schedule();
+    if (photo && photo.kind === 'camera') paint();    // 다음 장면을 기다리지 않고 바로 장면 전체로 되돌린다
+    else if (!live && photo) schedule();
     try { $('hudShot').focus({ preventScroll: true }); } catch (e) { /* 위와 같다 */ }
   }
 
@@ -2095,7 +2126,7 @@
   function adminKeep() {
     adminSay(keepInfo() ? '저장했어요.' : '이 기기에는 저장하지 못했어요. 창을 닫으면 사라져요.');
     railPics();
-    if (shot) shotFill();
+    if (shot) { shotFill(); shotRepaint(); }          // 제품명이 길어지면 정보 칸의 높이가 달라진다
   }
   function adminBuild() {
     var list = $('adminList');
@@ -2179,6 +2210,7 @@
     if (on) document.documentElement.setAttribute('data-sheet', '1'); else document.documentElement.removeAttribute('data-sheet');
     if (live) live.key = '';
     if (photo) { if ($('deep').open && on) renderDeep(); paint(); paintRanges(); }
+    if (shot) shotRepaint();
     if (!on) railSync();                    // 닫혀 있던 동안 바뀐 테가 줄 가운데에 오게(휴대폰에서는 더보기가 줄을 가린다)
     if (!on && SIMPLE) adminLock();         // 더보기를 닫으면 관리자 칸은 다시 잠근다
   }
