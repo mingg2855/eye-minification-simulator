@@ -62,6 +62,7 @@
   /* 목록 밖의 테(실제 상품 등). 고르는 칸에는 나오지 않고 byId 로만 찾는다 */
   var EXTRA = {};
   function register(frame) { EXTRA[frame.id] = frame; return frame; }
+  function unregister(id) { delete EXTRA[id]; }             // 관리자 칸에서 등록한 테를 지울 때(custom.js)
   function has(id) {
     if (Object.prototype.hasOwnProperty.call(EXTRA, id)) return true;
     for (var i = 0; i < LIST.length; i++) if (LIST[i].id === id) return true;
@@ -148,5 +149,5 @@
     return best || [side * 20, -8];
   }
 
-  return { LIST: LIST, COLORS: COLORS, byId: byId, has: has, register: register, outline: outline, offsetPoly: offsetPoly, endPoint: endPoint };
+  return { LIST: LIST, COLORS: COLORS, byId: byId, has: has, register: register, unregister: unregister, outline: outline, offsetPoly: offsetPoly, endPoint: endPoint };
 });

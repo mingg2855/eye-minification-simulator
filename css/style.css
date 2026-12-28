@@ -982,6 +982,19 @@ html[data-ui="simple"] #adminCard { display: block; }
 .admin-fields input[type="text"] { width: 100%; }
 .admin-file { justify-self: start; min-height: 40px; font-size: 13.5px; }
 .admin-say { margin-bottom: 10px; font-weight: 700; color: var(--ink); }
+/* 새 안경 등록(12/28): 사진을 고르면 오려 낸 테의 미리 보기와 양식이 펼쳐진다 */
+.admin-new { display: grid; gap: 10px; margin-top: 14px; padding: 14px; border: 1.5px solid var(--line); border-radius: 16px; }
+.admin-new > b { font-size: 15px; font-weight: 800; }
+.admin-new .fine { margin: 0; }
+.admin-new .admin-say { color: var(--ink); }
+.admin-new-form { display: grid; gap: 10px; min-width: 0; }
+.admin-new-pic { display: block; width: 100%; max-width: 380px; height: auto; aspect-ratio: 380 / 230; border-radius: 12px; background: #D9AE94; }
+.admin-new label:not(.btn) { display: grid; gap: 4px; font-size: 12.5px; font-weight: 700; color: var(--ink-2); }
+.admin-new input[type="text"], .admin-new select { width: 100%; }
+.admin select { min-height: 44px; padding: 0 12px; border: 1.5px solid var(--line); border-radius: 12px; background: var(--paper); color: var(--ink); font: 600 15px/1.2 var(--font-body); }
+.admin-new .seg { justify-self: start; }
+.admin-tag { margin-left: 6px; padding: 2px 7px; border-radius: 999px; background: var(--line); font-size: 11px; font-weight: 700; color: var(--ink-2); vertical-align: 1px; }
+.admin-del { justify-self: start; min-height: 40px; font-size: 13.5px; color: #B3261E; }
 
 /* ── 어울리는 톤(12/28) ──────────────────────────────────────────────
    화면의 톤 한 줄은 단추다: 누르면 더보기가 열리고 "어울리는 톤" 칸이 보인다.
