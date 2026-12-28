@@ -864,15 +864,16 @@ html[data-ui="simple"] .hud-bottom { gap: 6px; padding-top: 44px; }
    가운데 둥근 단추로 찍으면 화면이 멈추고, 단추들이 있던 자리에 고른 안경의 사진·제품명·가격이 나온다(.shot-panel).
    제품명·가격·사진은 더보기의 관리자 칸(비밀번호)에서 고친다. */
 
-/* 결과 한 줄: 맨 위 가운데(왼쪽의 실시간 표시와 오른쪽의 더보기 사이). 좁은 화면과 사진을 보는 중에는 한 줄 아래로 */
+/* 결과 한 줄: 맨 위 가운데(오른쪽의 더보기와 겹치지 않는 폭). 사진을 보는 중에는 왼쪽 위에 '사진 바꾸기'가 있으므로 한 줄 아래로.
+   왼쪽 위의 '실시간' 표시는 12/28 아침에 뺐다(화면에 얼굴과 안경, 꼭 필요한 단추만 남긴다) */
+html[data-ui="simple"] .live-chip { display: none; }
 html[data-ui="simple"] .hud > .verdict { position: absolute; left: 50%; top: max(10px, env(safe-area-inset-top)); transform: translateX(-50%); z-index: 1;
-  display: block; width: max-content; max-width: calc(100% - 176px); min-height: 0; padding: 4px 13px 5px; border-radius: 999px; pointer-events: none; }
+  display: block; width: max-content; max-width: calc(100% - 132px); min-height: 0; padding: 4px 13px 5px; border-radius: 999px; pointer-events: none; }
 html[data-ui="simple"] .hud > .verdict .verdict-line { display: block; font-size: 13.5px; line-height: 1.25; white-space: nowrap; }
 html[data-ui="simple"] .hud > .verdict .verdict-line b { font-size: 19px; }
 html[data-ui="simple"] .hud > .verdict .verdict-line small { display: none !important; }
 html[data-ui="simple"] .hud > .verdict .hero-note { display: none; }
 html[data-ui="simple"] .hud[data-src="1"] > .verdict { top: calc(max(10px, env(safe-area-inset-top)) + 46px); max-width: calc(100% - 150px); }
-@media (max-width: 379px) { html[data-ui="simple"] .hud > .verdict { top: calc(max(10px, env(safe-area-inset-top)) + 34px); max-width: calc(100% - 150px); } }
 
 /* 오른쪽 위 더보기와 그 아래 도수 막대: 가늘고 짧게 */
 html[data-ui="simple"] .hud-side { right: 5px; padding: 6px 0 5px; border-radius: 16px; }
@@ -905,7 +906,7 @@ html[data-ui="simple"] .rail-btn[aria-pressed="true"] { box-shadow: 0 0 0 2px #f
 .hud-shoot .hud-ic { min-width: 48px; gap: 1px; font-size: 10.5px; }
 .hud-shoot .hud-ic svg { width: 20px; height: 20px; padding: 8px; }
 
-/* 넓은 화면(쓰기 전·후를 나란히): 가운데 위에는 실시간 표시가 있으므로 결과는 그 아래에 두 줄로, 사진과 단추는 조금 크게 */
+/* 넓은 화면(쓰기 전·후를 나란히): 결과는 가운데 위에 두 줄로(오른쪽 칸의 '쓴 후' 꼬리표 자리를 덮는 높이. 찍은 뒤에는 알약이 숨어 꼬리표가 보인다), 사진과 단추는 조금 크게 */
 @media (min-width: 1000px) and (min-aspect-ratio: 5/4) {
   html[data-ui="simple"] .hud > .verdict { top: calc(max(12px, env(safe-area-inset-top)) + 34px); max-width: 520px; padding: 6px 18px 7px; border-radius: 18px; }
   html[data-ui="simple"] .hud > .verdict .verdict-line { font-size: 15px; }
@@ -925,7 +926,8 @@ html[data-ui="simple"] .rail-btn[aria-pressed="true"] { box-shadow: 0 0 0 2px #f
   html[data-ui="simple"] .hud-bottom { padding-top: 10px; padding-bottom: 6px; }
 }
 
-/* 찍은 뒤: 단추들은 자리만 남기고 숨기고(그림이 움직이지 않게), 그 자리에 안경 정보 카드 */
+/* 찍은 뒤: 그림에는 얼굴과 안경만 크게 남기고(app.js 의 shotRect), 단추들과 결과 알약은 숨긴다. 결과 한 줄은 아래 안경 정보 카드에 나온다 */
+html[data-shot="1"] .hud > .verdict { display: none; }
 html[data-shot="1"] .hud-bottom, html[data-shot="1"] .hud-rx1, html[data-shot="1"] .hud-side, html[data-shot="1"] .hud-src { visibility: hidden; pointer-events: none; }
 html[data-shot="1"] .live-chip, html[data-shot="1"] .busy-chip { display: none; }
 .shot-panel { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; display: grid; gap: 10px; padding: 14px 14px max(12px, env(safe-area-inset-bottom));

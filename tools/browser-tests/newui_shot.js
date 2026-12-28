@@ -1,4 +1,4 @@
-// 새 화면: 찍은 뒤 화면(안경 사진·제품명·가격)과 더보기의 관리자 칸 시험. node newui_shot.js [phone|pc] [mjpeg]   (URL=<주소> 로 다른 주소)
+// 새 화면: 찍은 뒤 화면(얼굴과 안경만 크게 + 안경 사진·제품명·가격)과 더보기의 관리자 칸 시험. node newui_shot.js [phone|pc] [mjpeg]   (URL=<주소> 로 다른 주소)
 // 휴대폰 시험은 실제 휴대폰처럼 세로로 긴 영상(9:16)을 그대로 받게 한다(크롬의 가짜 카메라는 요청한 크기에 맞춰 영상을 잘라 버린다).
 const { chromium } = require('playwright-core');
 (async () => {
@@ -22,13 +22,16 @@ const { chromium } = require('playwright-core');
     return { open: vis($('shotPanel')), flag: document.documentElement.getAttribute('data-shot'), id: id, name: $('shotName').textContent, kind: $('shotKind').textContent, price: $('shotPrice').textContent, line: $('shotLine').textContent,
       pic: vis($('shotPic')) ? ($('shotPic').getAttribute('src') || '').slice(0, 22) : '', picSame: !!on && on.querySelector('img') && on.querySelector('img').getAttribute('src') === $('shotPic').getAttribute('src'),
       base: p && { name: p.brand + ' ' + p.model, short: p.short, price: p.price, A: p.A, DBL: p.DBL }, box: vis($('shotPanel')) ? box($('shotPanel')) : null, vh: innerHeight, vw: innerWidth,
-      hidden: ['hudBottom', 'hudRxBox'].map(i => getComputedStyle($(i)).visibility).join(), save: vis($('shotSave')), back: vis($('shotBack')), note: $('shotNote').textContent, verdict: vis($('verdict')) };
+      hidden: ['hudBottom', 'hudRxBox'].map(i => getComputedStyle($(i)).visibility).join(), save: vis($('shotSave')), back: vis($('shotBack')), note: $('shotNote').textContent, verdict: vis($('verdict')),
+      cv: { w: $('cvAfter').width, h: $('cvAfter').height }, pane: { w: $('paneAfter').clientWidth, h: $('paneAfter').clientHeight }, side: $('viewer').getAttribute('data-mode') === 'side', chip: vis($('liveChip')) };
   });
   const admin = () => page.evaluate(() => {
     const $ = id => document.getElementById(id), vis = el => !!el && !el.hidden && el.getClientRects().length > 0;
     return { lock: vis($('adminLock')), body: vis($('adminBody')), msg: $('adminMsg').textContent, say: $('adminSay').textContent, items: $('adminList').children.length,
       rows: Array.from($('adminList').children).map(d => d.getAttribute('data-id') + ':' + d.querySelector('[data-k="name"]').value + ':' + d.querySelector('[data-k="price"]').value) };
   });
+  // 얼굴을 못 찾는 동안에는 찍히지 않는다(시험 영상에는 얼굴이 없는 구간이 있다). 얼굴이 돌아올 때까지 몇 번 더 눌러 본다
+  const shoot = async () => { for (let i = 0; i < 5; i++) { await page.click('#hudShot'); await page.waitForTimeout(450); if ((await panel()).open) return true; await page.waitForTimeout(800); } return false; };
   const won = v => String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '원';
 
   await page.goto(process.env.URL || 'http://127.0.0.1:8765/index.html', { waitUntil: 'load' });
@@ -45,10 +48,11 @@ const { chromium } = require('playwright-core');
   ok('찍기 전에는 화면이 움직인다', a1 !== a2);
   let p = await panel();
   ok('찍기 전에는 안경 정보 화면이 없다', !p.open && !p.flag);
+  ok("왼쪽 위의 '실시간' 문구는 없고, 결과 알약은 보인다", !p.chip && p.verdict);
+  const full = p.cv, frame = await page.evaluate(() => { const st = window.Live.stats(); return { w: st.width, h: st.height }; });
 
   // 2. 찍기: 화면이 멈추고 단추들이 있던 자리에 고른 안경의 사진·제품명·가격
-  await page.click('#hudShot');
-  await page.waitForTimeout(500);
+  await shoot();
   p = await panel();
   ok('찍으면 안경 정보 화면이 뜬다', p.open && p.flag === '1' && p.back, { name: p.name, kind: p.kind, price: p.price });
   ok('제품명은 고른 테의 것', p.base && p.name === p.base.name, [p.name, p.base && p.base.name]);
@@ -58,7 +62,10 @@ const { chromium } = require('playwright-core');
   ok('도수와 결과 한 줄이 같이 나온다', /^도수 .+ · 눈/.test(p.line), p.line);
   ok('아래 단추들과 도수 막대는 숨는다(자리만 남김)', p.hidden === 'hidden,hidden', p.hidden);
   ok('정보 칸은 화면 아래쪽에 붙어 있다', p.box && p.box.y + p.box.h > p.vh - 30 && p.box.h < p.vh * 0.42, p.box);
-  ok('결과 알약은 그대로 보인다', p.verdict);
+  ok('그림에는 얼굴과 안경만: 결과 알약도 숨는다(같은 문장이 정보 칸에 있다)', !p.verdict);
+  // 멈춘 장면에서 얼굴 둘레만 크게 그린다: 그린 범위가 장면보다 좁고, 모양은 정보 칸 위쪽(한 장) 또는 칸 전체(나란히)에 맞는다
+  const wantAr = p.side ? p.pane.w / p.pane.h : p.pane.w / (p.pane.h - p.box.h + 24), gotAr = p.cv.w / p.cv.h;
+  ok('찍으면 얼굴 둘레만 크게 보인다', p.cv.w < frame.w * 0.8 && p.cv.w >= Math.min(frame.w, frame.h) / 3 - 2 && Math.abs(gotAr / wantAr - 1) < 0.02, { frame, drawn: p.cv, ar: +gotAr.toFixed(3), want: +wantAr.toFixed(3) });
   const b1 = await sig(); await page.waitForTimeout(700); const b2 = await sig();
   ok('찍은 뒤에는 화면이 멈춰 있다', b1 === b2);
   await shot('1shot');
@@ -77,10 +84,11 @@ const { chromium } = require('playwright-core');
   await page.click('#shotBack');
   await page.waitForTimeout(600);
   p = await panel();
-  ok('다시 찍기를 누르면 카메라 화면으로 돌아온다', !p.open && !p.flag && p.hidden === 'visible,visible');
+  ok('다시 찍기를 누르면 카메라 화면으로 돌아온다', !p.open && !p.flag && p.hidden === 'visible,visible' && p.verdict);
+  ok('돌아오면 다시 장면 전체를 보여 준다(확대 없음)', p.cv.w === full.w && p.cv.h === full.h, { now: p.cv, before: full });
   const c1 = await sig(); await page.waitForTimeout(500); const c2 = await sig();
   ok('돌아오면 화면이 다시 움직인다', c1 !== c2);
-  await page.click('#hudShot'); await page.waitForTimeout(300);
+  await shoot();
   await page.keyboard.press('Escape'); await page.waitForTimeout(300);
   ok('Esc 로도 닫힌다', !(await panel()).open);
 
@@ -111,7 +119,7 @@ const { chromium } = require('playwright-core');
   await page.click('#sheetClose'); await page.waitForTimeout(700);
   a = await admin();
   ok('더보기를 닫으면 관리자 칸은 다시 잠긴다', !a.body && a.items === 0);
-  await page.click('#hudShot'); await page.waitForTimeout(500);
+  await shoot();
   p = await panel();
   ok('찍은 뒤 화면에 고친 제품명·가격·사진이 보인다', p.name === '시험 안경 A-100' && p.price === '123,000원' && /^data:image\/jpeg/.test(p.pic) && p.picSame, { name: p.name, price: p.price, pic: p.pic });
   await shot('3shot_edited');
@@ -122,7 +130,7 @@ const { chromium } = require('playwright-core');
   await boot();
   await page.evaluate(i => { const b = document.querySelector('#hudRail [data-id="' + i + '"]'); if (b.getAttribute('aria-pressed') !== 'true') b.click(); }, id);
   await page.waitForTimeout(700);
-  await page.click('#hudShot'); await page.waitForTimeout(500);
+  await shoot();
   p = await panel();
   ok('화면을 다시 열어도 고친 정보가 남아 있다', p.id === id && p.name === '시험 안경 A-100' && p.price === '123,000원', { id: p.id, name: p.name, price: p.price });
   await page.click('#shotBack');
@@ -139,6 +147,22 @@ const { chromium } = require('playwright-core');
   const kept = await page.evaluate(() => localStorage.getItem('eyeMinifSim.shopInfo'));
   ok('두 번 누르면 처음 값으로 돌아간다', kept === '{}' && !a.rows.some(r => /시험 안경/.test(r)), kept);
   await page.click('#sheetClose'); await page.waitForTimeout(500);
+
+  // 7. 찍은 화면을 띄운 채 화면을 떠났다 돌아오면: 찍은 뒤 화면은 닫히고, 카메라가 다시 켜진다
+  const hide = on => page.evaluate(on => { Object.defineProperty(document, 'hidden', { get: () => on, configurable: true }); Object.defineProperty(document, 'visibilityState', { get: () => (on ? 'hidden' : 'visible'), configurable: true }); document.dispatchEvent(new Event('visibilitychange')); }, on);
+  await shoot();
+  ok('다시 찍힌다', (await panel()).open);
+  await hide(true); await page.waitForTimeout(400);
+  p = await panel();
+  ok('화면을 떠나면 찍은 뒤 화면도 닫힌다', !p.open && !p.flag);
+  await hide(false);
+  await page.waitForFunction(() => { const st = window.Live.stats(); return st && st.frames > 10 && document.getElementById('gate').hidden; }, null, { timeout: 60000 });
+  await page.waitForTimeout(800);
+  p = await panel();
+  ok('돌아오면 카메라 화면(장면 전체)', !p.open && p.hidden === 'visible,visible' && p.cv.w === full.w && p.cv.h === full.h, p.cv);
+  await shoot();
+  ok('돌아온 뒤에도 찍힌다', (await panel()).open);
+  await page.click('#shotBack');
 
   console.log(logs.length ? logs.join('\n') : 'no console errors');
   if (logs.length) fail++;

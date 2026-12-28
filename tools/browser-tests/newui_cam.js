@@ -46,13 +46,14 @@ const { chromium } = require('playwright-core');
   ok('1위 테를 씌워 놓았다', /^s\d#1\*/.test(v.rail), v.rail);
   ok('줄 아래에는 간단한 이름 하나만(제품명·가격·까닭 없음)', NAMES.includes(v.label) && v.labelAll === v.label, v.labelAll);
   ok('줄의 단추 이름에도 제품명·가격이 없다', !/[A-Z]{3}|원|\d{2}/.test(v.titles) && NAMES.every(n => v.titles.includes(n)), v.titles);
-  // 배치: 오른쪽 위에는 더보기만, 도수는 오른쪽 가장자리의 가는 세로 막대, 결과 한 줄은 맨 위 가운데, 찍기는 맨 아래 가운데, 쓰기 전은 그 왼쪽
+  // 배치: 오른쪽 위에는 더보기만, 도수는 오른쪽 가장자리의 가는 세로 막대, 결과 한 줄은 맨 위 가운데, 찍기는 맨 아래 가운데, 쓰기 전은 그 왼쪽. 왼쪽 위의 '실시간' 문구는 뺐다
   const lay = await page.evaluate(() => {
     const r = id => { const e = document.getElementById(id); if (!e || e.hidden || !e.getClientRects().length) return null; const b = e.getBoundingClientRect(); return { x: Math.round(b.left), y: Math.round(b.top), w: Math.round(b.width), h: Math.round(b.height), cx: Math.round(b.left + b.width / 2), cy: Math.round(b.top + b.height / 2) }; };
     const side = document.querySelector('.hud-side');
     return { vw: innerWidth, vh: innerHeight, more: r('hudMore'), sideButtons: Array.from(side.querySelectorAll('button')).filter(b => !b.hidden).map(b => b.id), rx: r('hudRxBox'), slide: r('hudSlide'), shot: r('hudShot'), before: r('hudBefore'),
-      verdict: r('verdict'), rail: r('hudRail'), label: r('hudLabel') };
+      verdict: r('verdict'), rail: r('hudRail'), label: r('hudLabel'), chip: document.getElementById('liveChip').getClientRects().length > 0 };
   });
+  ok("왼쪽 위의 '실시간' 문구는 없다", !lay.chip);
   ok('오른쪽 위에는 더보기만 있다', lay.sideButtons.join() === 'hudMore' && lay.more.cx > lay.vw - 80 && lay.more.y < 40, lay.sideButtons);
   ok('도수는 오른쪽 가장자리의 가는 세로 막대(더보기 아래, 안경테 줄 위)', lay.rx && lay.rx.x + lay.rx.w > lay.vw - 12 && lay.rx.w <= 50 && lay.slide.h > lay.slide.w * 1.8 && lay.rx.y > lay.more.y + lay.more.h - 4 && lay.rx.y + lay.rx.h <= lay.rail.y + 2, { rx: lay.rx, slide: lay.slide, rail: lay.rail });
   ok('결과 한 줄은 맨 위 가운데의 작은 알약', lay.verdict && Math.abs(lay.verdict.cx - lay.vw / 2) <= 4 && lay.verdict.y + lay.verdict.h < 110 && lay.verdict.h <= 60, lay.verdict);
