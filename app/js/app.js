@@ -1239,6 +1239,7 @@
     liveSay(info.engine !== 'ready' ? '얼굴 인식 준비 중…' : (photo.detecting ? '얼굴을 화면 가운데에 비춰 주세요' : ''));
     if (!bootOver) {                                            // 로딩 화면: 얼굴에 어울리는 테까지 골랐거나, 엔진이 준비되고도 한동안 얼굴이 없으면 걷는다
       if (info.engine === 'ready' && !live.ready) { live.ready = info.t; bootNote('얼굴을 찾고 있어요'); }
+      if (!photo.detecting && tone && !tone.res && !live.toneSaid) { live.toneSaid = true; bootNote('어울리는 톤을 찾고 있어요 · 하얀 빛에서 더 잘 맞아요'); }
       var waited = live.ready ? info.t - live.ready : 0;
       if ((!photo.detecting && tone && tone.res) || waited > 4500 || (photo.detecting && waited > 2500)) bootDone();
     }
@@ -1254,7 +1255,7 @@
     liveCrop(dt);
     compose(); paint();
     if (wantTone()) {
-      if (!tone) tone = { list: [], fw: [], t: 0, res: null };
+      if (!tone) tone = toneNew();
       toneFeed(canvas, info);
       if (SIMPLE && !tone.res && !tone.hinted) { tone.hinted = true; renderReco(); }     // '찾는 중' 한 줄
     }
@@ -1846,35 +1847,123 @@
   }
 
   /* ── 퍼스널컬러와 안경 추천 ────────────────────────────────────────────
-   * 얼굴 색을 재서(tone.js) 계절을 어림하고, 실제 안경테 목록(catalog.js)에서 색·크기·렌즈 두께가 맞는 것을 고른다. */
+   * 얼굴의 피부·머리·눈 색을 재서 네 계절의 비중을 구하고(personal-color.js: 색 자료로 배운 판정식, 머리카락 자리는 MediaPipe Hair Segmentation),
+   * 실제 안경테 목록에서 색·크기·렌즈 두께가 맞는 것을 고른다(tone.js의 rank). 색 점수는 계절 하나가 아니라 비중으로 섞어서 낸다.
+   * 그 모듈이 없거나 돌지 않으면 예전 규칙(tone.js의 measure·classify)으로 잰다.
+   * 화면에는 '어울리는 톤 추천'으로만 적고, 하얀 빛에서 재야 잘 맞는다는 안내를 함께 보여 준다(노란 조명에서는 결과가 자주 달라진다). */
   var tone = null, toneAsked = false, recoSig = '', recoRows = null, rankTimer = null, autoPick = false;
+  var PC = typeof PersonalColor !== 'undefined' ? PersonalColor : null, pcOff = false;     // pcOff: 새 판정이 오류를 내면 예전 규칙으로 돌아간다
+  var hair = { state: '', t: 0 };      // 머리카락 모델: '' 아직 안 부름 | 'loading' | 'ready' | 'failed'(없어도 피부와 눈 색으로 잰다)
+  var PC_SHOTS = 4, PC_MORE = 8, PC_GAP = 350, HAIR_WAIT = 2500;      // 카메라: 0.35초 간격으로 네 번 재서 평균(재는 동안 결과가 많이 흔들리면 여덟 번까지)
+  var toneWhy = '';                    // 사진에서 못 쟀을 때의 까닭('small' 얼굴이 작음, 'gray' 색이 거의 없음)
   var toneKeep = null;                 // 카메라에서 지난번에 잰 결과. 다시 쟀을 때 값이 거의 같으면(같은 사람이면) 그대로 써서, 경계에 있는 얼굴의 추천이 오락가락하지 않게 한다
   var Goods = (typeof Shop !== 'undefined' && Shop.LIST.length) ? Shop : Catalog;     // 추천할 상품: 매장 안경테
   if (typeof Shop !== 'undefined') Shop.onTex = function () { schedule(); };          // 오려 낸 테 그림이 풀리면 다시 그린다
   function wantTone() { return SIMPLE || toneAsked; }                // 새 화면에서는 묻지 않고 늘 잰다
   function toneReset() { tone = null; recoSig = ''; clearTimeout(rankTimer); rankTimer = null; if (wantTone()) renderReco(); }
   function median(list) { var a = list.slice().sort(function (x, y) { return x - y; }); return a.length ? a[a.length >> 1] : 0; }
+  function usePC() { return !!PC && !pcOff; }
+  /* 머리카락 모델은 얼굴 인식 엔진이 뜬 뒤에 한 번만 읽는다. 못 읽어도 판정은 한다 */
+  function hairStart() {
+    if (!usePC() || hair.state) return;
+    hair.state = 'loading'; hair.t = performance.now();
+    var job;
+    try { job = FaceDetect.hairKit().then(function (kit) { return PC.loadHair(kit); }); } catch (err) { job = Promise.reject(err); }
+    job.then(function () { hair.state = 'ready'; }, function () { hair.state = 'failed'; }).then(hairSettled);
+  }
+  function hairSettled() {
+    if (!tone) return;
+    if (tone.pending) { tone = null; schedule(); return; }                    // 사진: 모델을 기다리던 판정을 이제 한다
+    if (hair.state !== 'ready' || !tone.res || !tone.res.pc || tone.res.hair) return;
+    /* 모델이 늦어서 머리카락 없이 쟀다면 한 번 더 잰다. 카메라에서는 새 결과가 나올 때까지 화면의 결과를 그대로 둔다 */
+    if (photo && photo.kind === 'camera') { toneKeep = null; tone.list = []; tone.fw = []; tone.bad = 0; }
+    else { tone = null; schedule(); }
+  }
+  function toneNew() { hairStart(); return { list: [], fw: [], t: 0, res: null, bad: 0, why: '' }; }
+  /* '다시 재기': 지난 결과를 버리고 처음부터 잰다 */
+  function toneRetry() { toneKeep = null; toneReset(); if (photo && photo.kind !== 'camera') schedule(); }
+  /* 여러 번 잰 것을 하나로: 계절의 비중 평균, 잰 색(피부·머리)의 평균 */
+  function pcResult(list) {
+    var b = list.length > 1 ? PC.blend(list) : { mix: list[0].mix, order: list[0].order, spread: 0, n: 1 };
+    var key = b.order[0], s = Tone.SEASONS[key], un = PC.unsure(b.mix), dyed = 0;
+    function seen(name) {
+      var L = 0, A = 0, B = 0, n = 0;
+      list.forEach(function (j) { var g = j.regions[name]; if (g) { L += g[0]; A += g[2]; B += g[4]; n++; } });
+      return n ? { hex: Tone.labHex(L / n, A / n, B / n), lab: [L / n, A / n, B / n] } : null;
+    }
+    list.forEach(function (j) { dyed += j.dyed / list.length; });
+    var f = { skin: seen('skin'), hair: seen('hair') };
+    return { pc: true, key: key, name: s.name, line: s.line, palette: s.palette, mix: b.mix, order: b.order, unsure: un, spread: b.spread, n: b.n,
+             warm: b.mix.spring + b.mix.autumn, light: b.mix.spring + b.mix.summer, dyed: dyed, hair: !!f.hair,
+             near: !un && b.mix[key] - b.mix[b.order[1]] < 0.1 ? Tone.SEASONS[b.order[1]] : null, features: f };
+  }
+  /* 사진 한 장 */
+  function toneOnce(canvas, geom) {
+    toneWhy = '';
+    if (usePC()) {
+      try {
+        var r = PC.analyze(canvas, geom);
+        if (r.ok) return pcResult([r]);
+        toneWhy = r.why; return null;
+      } catch (err) { pcOff = true; if (window.console) console.warn(err); }
+    }
+    return Tone.classify(Tone.measure(canvas, geom));
+  }
   function toneStart() {
     if (!photo) return;
-    if (photo.kind === 'camera') { tone = { list: [], fw: [], t: 0, res: null }; renderReco(); return; }
-    var res = ((SIMPLE && photo.kind === 'sample') || photo.detecting || !photo.geom.mesh) ? null : Tone.classify(Tone.measure(photo.canvas, photo.geom));      // 보정하지 않은 원래 사진에서 잰다
-    tone = { list: null, res: res, faceW: res ? faceWidthMm() : 0 };                  // 못 쟀어도 적어 둔다(값을 바꿀 때마다 다시 재지 않게)
+    if (photo.kind === 'camera') { tone = toneNew(); renderReco(); return; }
+    var can = !((SIMPLE && photo.kind === 'sample') || photo.detecting || !photo.geom.mesh);
+    if (can && usePC()) {
+      hairStart();
+      if (hair.state === 'loading' && performance.now() - hair.t < HAIR_WAIT) {        // 머리카락 모델을 잠깐 기다렸다가 잰다
+        tone = { list: null, res: null, pending: true };
+        setTimeout(function () { if (tone && tone.pending) { tone = null; schedule(); } }, HAIR_WAIT - (performance.now() - hair.t) + 40);
+        renderReco(); return;
+      }
+    }
+    var res = can ? toneOnce(photo.canvas, photo.geom) : null;                         // 보정하지 않은 원래 사진에서 잰다
+    tone = { list: null, res: res, faceW: res ? faceWidthMm() : 0, why: res ? '' : toneWhy };      // 못 쟀어도 적어 둔다(값을 바꿀 때마다 다시 재지 않게)
     recoSig = ''; autoPick = !!res; renderReco();
   }
-  /* 카메라: 0.14초마다 한 번씩 여섯 번 재서 가운데값을 쓴다(얼굴 폭도 같이).
+  /* 다시 쟀을 때 지난번과 거의 같으면(같은 사람이면) 지난 결과를 그대로 쓴다 */
+  function tonePublish(res, faceW) {
+    var same = res.pc ? 0.15 : 0.3;
+    if (toneKeep && !!toneKeep.pc === !!res.pc && Math.abs(res.warm - toneKeep.warm) < same && Math.abs(res.light - toneKeep.light) < same) {
+      toneKeep.features = res.features; toneKeep.hair = res.hair; res = toneKeep;
+    } else toneKeep = res;
+    tone.res = res; tone.faceW = faceW; tone.list = null; tone.bad = 0; tone.why = ''; recoSig = ''; autoPick = true; renderReco();
+  }
+  /* 카메라: 0.35초마다 한 번씩 네 번 재서 비중을 평균한다(얼굴 폭도 같이). 한 번 재는 데 시간이 걸려서 장면마다 재지 않는다.
      카메라가 막 켜진 1초 동안은 밝기와 색을 맞추는 중이라 재지 않는다 */
   function toneFeed(canvas, info) {
-    if (!tone || tone.res || !tone.list || info.predicted || info.t - tone.t < 140 || !photo.geom.mesh) return;
+    if (!tone || !tone.list || info.predicted || !photo.geom.mesh) return;
     if (live && info.t - live.t0 < 1000) return;
+    if (!usePC()) { toneFeedOld(canvas, info); return; }
+    if (info.t - tone.t < (tone.bad >= 6 ? 2000 : PC_GAP)) return;                      // 계속 못 재면 2초에 한 번만 다시 해 본다
+    if (hair.state === 'loading' && performance.now() - hair.t < HAIR_WAIT) return;     // 머리카락 모델을 잠깐 기다린다(끝내 없으면 피부와 눈 색으로 잰다)
+    tone.t = info.t;
+    var r, t0 = performance.now();
+    try { r = PC.analyze(canvas, photo.geom); }
+    catch (err) { pcOff = true; tone.list = []; tone.fw = []; if (window.console) console.warn(err); return; }
+    if (Live.aside) Live.aside(performance.now() - t0);                                 // 색 재는 시간은 카메라 속도 맞추기에서 뺀다
+    if (!r.ok) { tone.why = r.why; if (++tone.bad === 6 && !tone.res) renderReco(); return; }
+    if (tone.bad >= 6 && !tone.res) { tone.bad = 0; renderReco(); }
+    tone.bad = 0; tone.why = '';
+    tone.list.push(r); tone.fw.push(faceWidthMm());
+    if (tone.list.length < PC_SHOTS) return;
+    var res = pcResult(tone.list);
+    if (res.spread > 0.2 && tone.list.length < PC_MORE) return;                         // 재는 동안 결과가 많이 흔들렸으면(카메라가 색을 맞추는 중일 수 있다) 더 잰다
+    tonePublish(res, median(tone.fw));
+  }
+  /* 예전 규칙: 0.14초마다 여섯 번 재서 가운데값 */
+  function toneFeedOld(canvas, info) {
+    if (info.t - tone.t < 140) return;
     tone.t = info.t;
     var f = Tone.measure(canvas, photo.geom);
     if (f) { tone.list.push(f); tone.fw.push(faceWidthMm()); }
     if (tone.list.length >= 6) {
       var res = Tone.classify(Tone.merge(tone.list));
-      if (res) {
-        if (toneKeep && Math.abs(res.warm - toneKeep.warm) < 0.3 && Math.abs(res.light - toneKeep.light) < 0.3) res = toneKeep; else toneKeep = res;
-        tone.res = res; tone.faceW = median(tone.fw); tone.list = null; recoSig = ''; autoPick = true; renderReco();
-      }
+      if (res) tonePublish(res, median(tone.fw));
       else { tone.list = []; tone.fw = []; }
     }
   }
@@ -1895,7 +1984,9 @@
       return { id: p.id, color: p.color, total: p.total, et: et };
     });
     var seen = {}, out = [];
-    Tone.rank(items, { season: tone.res.key, faceW: faceW, se: se }).forEach(function (r) {
+    var ctx = { season: tone.res.key, faceW: faceW, se: se }, mix = tone.res.pc ? tone.res.mix : null;
+    if (mix) ctx.colorScore = function (c) { return PC.frameScore(mix, c); };
+    Tone.rank(items, ctx).forEach(function (r) {
       var c = Goods.byId(r.id).color;
       seen[c] = (seen[c] || 0) + 1;
       if (seen[c] <= 4 && out.length < 10) out.push(r);
@@ -1934,14 +2025,11 @@
       if (!SIMPLE) $('recoNow').textContent = '';
       return;
     }
-    var r = tone.res, names = { skin: '피부', brow: '눈썹', iris: '눈동자' };
-    ['skin', 'brow', 'iris'].forEach(function (k) {
-      var f = r.features[k];
-      if (f) line.appendChild(h('i', { class: 'dot', style: 'background:' + f.hex, title: names[k] + ' 색' }));
-    });
-    line.appendChild(h('b', { text: r.name }));
-    line.appendChild(h('span', { text: r.line + (r.near ? ' · ' + r.near.name + '에도 가까워요' : '') }));
-    if (!SIMPLE) $('recoNow').textContent = r.name;
+    var r = tone.res, vague = r.pc && r.unsure;
+    toneDots(line, r);
+    line.appendChild(h('b', { text: vague ? '여러 톤에 걸쳐 있어요' : r.name }));
+    line.appendChild(h('span', { text: vague ? '고루 어울리는 순서예요' : r.line + (r.near ? ' · ' + r.near.name + '에도 가까워요' : '') }));
+    if (!SIMPLE) $('recoNow').textContent = vague ? '' : r.name;
     recoRows = recoCompute();
     rail.textContent = '';
     recoRows.forEach(function (row, i) {
@@ -1965,17 +2053,18 @@
     });
     if (!tone || !tone.res || !sim || !photo || photo.detecting) {
       recoRows = null;
-      if (photo && photo.kind === 'camera' && !photo.detecting && tone && tone.list) line.appendChild(h('span', { text: '어울리는 안경테를 찾는 중…' }));
-      railSync();
+      if (toneBusy()) line.appendChild(h('span', { text: tone.bad >= 6 ? toneFailText() : '톤을 찾는 중… 하얀 빛에서 더 잘 맞아요' }));
+      railSync(); renderTone();
       return;
     }
-    var r = tone.res, names = { skin: '피부', brow: '눈썹', iris: '눈동자' };
-    ['skin', 'brow', 'iris'].forEach(function (k) {
-      var f = r.features[k];
-      if (f) line.appendChild(h('i', { class: 'dot', style: 'background:' + f.hex, title: names[k] + ' 색' }));
-    });
-    line.appendChild(h('b', { text: r.name }));
-    line.appendChild(h('span', { text: '톤에 어울리는 순서예요' }));
+    var r = tone.res, vague = r.pc && r.unsure;
+    var go = h('button', { type: 'button', class: 'tone-go', 'aria-label': (vague ? '여러 톤에 걸쳐 있어요' : r.name + ' 톤에 어울리는 순서예요') + '. 자세히 보기' });
+    toneDots(go, r);
+    go.appendChild(h('b', { text: vague ? '여러 톤에 걸쳐 있어요' : r.name }));
+    go.appendChild(h('span', { text: vague ? '고루 어울리는 순서예요' : '톤에 어울리는 순서예요' }));
+    go.appendChild(h('i', { class: 'tone-chev', 'aria-hidden': 'true' }));
+    line.appendChild(go);
+    renderTone();
     recoRows = recoCompute();
     recoSig = recoSigNow();
     var order = [];
@@ -1991,6 +2080,67 @@
     autoPick = false;
     if (top && top.id !== state.frameId) pickFrame(top.id, top.color);       // 줄 표시(railSync)까지 같이 고친다
     else railSync();
+  }
+  /* 잰 색을 점으로: 새 판정은 피부·머리, 예전 규칙은 피부·눈썹·눈동자 */
+  var DOT_NAMES = { skin: '피부', hair: '머리', brow: '눈썹', iris: '눈동자' };
+  function toneDots(box, r) {
+    ['skin', 'hair', 'brow', 'iris'].forEach(function (k) {
+      var f = r.features[k];
+      if (f) box.appendChild(h('i', { class: 'dot', style: 'background:' + f.hex, title: DOT_NAMES[k] + ' 색' }));
+    });
+  }
+  function toneBusy() { return !!(tone && !tone.res && (tone.list || tone.pending) && photo && !photo.detecting); }
+  function toneFailText() { return tone.why === 'small' ? '얼굴이 작게 보여요. 조금 더 가까이 와 주세요' : '얼굴 색이 잘 안 보여요. 밝은 곳에서 다시 해 보세요'; }
+  /* 네 비중을 더해서 100이 되게 반올림한다 */
+  function sharePct(mix, order) {
+    var raw = order.map(function (k) { return mix[k] * 100; }), out = raw.map(Math.floor), left = 100 - out.reduce(function (a, b) { return a + b; }, 0);
+    raw.map(function (v, i) { return [v - out[i], i]; }).sort(function (a, b) { return b[0] - a[0]; }).slice(0, Math.max(0, left)).forEach(function (q) { out[q[1]]++; });
+    return out;
+  }
+  /* 더보기의 '어울리는 톤' 칸: 계절 비중 막대, 잰 색, 빛 안내 */
+  function renderTone() {
+    if (!SIMPLE) return;
+    var body = $('toneBody'), r = (tone && sim && photo && !photo.detecting) ? tone.res : null, busy = toneBusy();
+    body.textContent = '';
+    $('toneNow').textContent = r ? (r.pc && r.unsure ? '뚜렷하지 않아요' : r.name) : (busy && tone.bad < 6 ? '재는 중…' : '');
+    setHidden($('toneRetry'), !(photo && photo.kind === 'camera' && (r || busy)));
+    if (!r) {
+      var why = tone && !busy && tone.why ? tone.why : '';
+      body.appendChild(h('p', { class: 'tone-say', text: busy ? (tone.bad >= 6 ? toneFailText() + '.' : '얼굴 색을 재고 있어요…')
+        : (why ? (why === 'small' ? '얼굴이 작게 보여서 색을 재지 못했어요.' : '색이 잘 안 보이는 사진이라 재지 못했어요.') : '얼굴이 보이면 색을 재서 어울리는 톤을 알려 드려요.') }));
+      return;
+    }
+    if (!r.pc) {                                                   // 예전 규칙으로 쟀을 때
+      body.appendChild(h('p', { class: 'tone-say', text: r.name + ' · ' + r.line + (r.near ? ' · ' + r.near.name + '에도 가까워요' : '') }));
+      var old = h('p', { class: 'tone-seen' }); toneDots(old, r); old.appendChild(h('span', { text: '잰 색(피부·눈썹·눈동자)' })); body.appendChild(old);
+      return;
+    }
+    var names = r.order.map(function (k) { return Tone.SEASONS[k].name; }), pct = sharePct(r.mix, r.order);
+    body.appendChild(h('p', { class: 'tone-say', text: r.unsure ? '어느 한 톤으로 뚜렷하게 기울지 않았어요. 안경테는 고루 어울리는 순서로 세웠어요.'
+      : names[0] + '에 가장 가깝고, 다음은 ' + names[1] + '이에요. 이 비중에 맞춰 안경테 순서를 세웠어요.' }));
+    var bars = h('div', { class: 'tone-bars', role: 'list' });
+    r.order.forEach(function (k, i) {
+      bars.appendChild(h('div', { class: 'tone-row', role: 'listitem', 'data-top': i === 0 && !r.unsure ? '1' : '0' }, [
+        h('span', { class: 'tone-name', text: names[i] }),
+        h('span', { class: 'tone-track', 'aria-hidden': 'true' }, [h('i', { style: 'width:' + Math.max(2, r.mix[k] * 100).toFixed(1) + '%' })]),
+        h('span', { class: 'tone-pct', text: pct[i] + '%' })
+      ]));
+    });
+    body.appendChild(bars);
+    var seen = h('p', { class: 'tone-seen' });
+    ['skin', 'hair'].forEach(function (k) {
+      var f = r.features[k];
+      if (f) { seen.appendChild(h('i', { class: 'dot', style: 'background:' + f.hex, 'aria-hidden': 'true' })); seen.appendChild(h('span', { text: DOT_NAMES[k] })); }
+    });
+    seen.appendChild(h('small', { text: !r.hair ? '머리카락은 재지 못해서 피부와 눈 색으로 봤어요' : (r.dyed < 0.5 ? '검은 머리는 머리색을 빼고 피부와 눈 색으로 봐요' : '눈 색도 함께 봤어요') }));
+    body.appendChild(seen);
+    if (r.spread > 0.2) body.appendChild(h('p', { class: 'tone-warn', text: '재는 동안 빛이 달라졌어요. 조명을 확인하고 다시 재 보세요.' }));
+  }
+  /* 톤 한 줄을 누르면 더보기를 열고 그 칸을 보여 준다 */
+  function openTone() {
+    setSheet(true);
+    var card = $('toneCard');
+    if (card.scrollIntoView) card.scrollIntoView({ block: 'start' });
   }
   function renderRecoLabel() {
     var label = $('recoLabel'), p = Goods.byId(state.frameId), row = null;
@@ -2095,8 +2245,9 @@
     setHidden(pic, !info.photo);
     $('shotName').textContent = info.name;
     var kind = p ? simpleName(frame) + ' · 크기 ' + (p.est ? '약 ' : '') + p.A + '□' + p.DBL : (frame.note || '');     // 치수가 적혀 있지 않아 어림한 테는 '약'
-    var rank = p ? $('hudRail').querySelector('[data-id="' + p.id + '"] em') : null;
-    if (rank && rank.textContent) kind += ' · 추천 ' + rank.textContent + '위';
+    var rank = p ? $('hudRail').querySelector('[data-id="' + p.id + '"] em') : null, res = tone && tone.res, pick = $('shotTone');
+    pick.textContent = rank && rank.textContent ? (res && !(res.pc && res.unsure) ? res.name + ' 톤 ' : '') + '추천 ' + rank.textContent + '위' : '';
+    setHidden(pick, !pick.textContent);
     $('shotKind').textContent = kind;
     $('shotPrice').textContent = info.price ? won(info.price) : '';
     var line = $('shotLine'), sub = $('heroPillMm').textContent, note = $('heroNote').textContent;
@@ -2291,6 +2442,8 @@
     window.addEventListener('resize', hudMeasure);
     hudMeasure();
     tap('hudMore', function () { setSheet(true); });
+    $('hudTone').addEventListener('click', function (e) { if (e.target.closest('.tone-go')) openTone(); });
+    tap('toneRetry', toneRetry);
     tap('sheetClose', function () { setSheet(false); });
     document.addEventListener('keydown', function (e) {
       if (e.key !== 'Escape') return;

@@ -892,7 +892,10 @@ html[data-ui="simple"] .hud-side .hud-ic svg { width: 24px; height: 24px; }
 /* 아래 묶음: 안경테 줄(작은 사진) · 간단한 이름 · 찍기 줄 */
 html[data-ui="simple"] .hud-bottom { gap: 2px; padding: 16px 10px max(8px, env(safe-area-inset-bottom));
   background: linear-gradient(to bottom, rgba(0, 20, 10, 0), rgba(0, 20, 10, 0.5) 32%, rgba(0, 20, 10, 0.82)); }
-.hud #hudTone { display: none; }
+.hud #hudTone { min-height: 18px; font-size: 12px; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9), 0 0 10px rgba(0, 0, 0, 0.6); }      /* 12/28: 톤 추천 한 줄을 휴대폰에서도 보여 준다 */
+.hud #hudTone:empty { display: none; }
+.hud #hudTone b { font-size: 13px; }
+.hud #hudTone .dot { width: 13px; height: 13px; border-width: 1.5px; }
 .rail-btn:has(img) { flex: 0 0 76px; width: 76px; height: 46px; border-radius: 12px; }
 .rail-btn img { border-radius: 12px; }
 .hud .rail { gap: 9px; margin: 0 -10px; padding-top: 6px; padding-bottom: 6px; }
@@ -912,7 +915,9 @@ html[data-ui="simple"] .rail-btn[aria-pressed="true"] { box-shadow: 0 0 0 2px #f
   html[data-ui="simple"] .hud > .verdict .verdict-line { font-size: 15px; }
   html[data-ui="simple"] .hud > .verdict .verdict-line b { font-size: 24px; }
   html[data-ui="simple"] .hud > .verdict .verdict-line small { display: block !important; white-space: nowrap; }
-  .hud #hudTone { display: flex; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9), 0 0 12px rgba(0, 0, 0, 0.7); }
+  .hud #hudTone { min-height: 20px; font-size: 12.5px; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9), 0 0 12px rgba(0, 0, 0, 0.7); }
+  .hud #hudTone b { font-size: 13.5px; }
+  .hud #hudTone .dot { width: 14px; height: 14px; border-width: 2px; }
   html[data-ui="simple"] .hud-bottom { padding-top: 30px; background: linear-gradient(to bottom, rgba(0, 20, 10, 0), rgba(0, 20, 10, 0.56) 26%, rgba(0, 20, 10, 0.85)); }
   .rail-btn:has(img) { flex-basis: 96px; width: 96px; height: 58px; border-radius: 14px; }
   .rail-btn img { border-radius: 14px; }
@@ -977,3 +982,36 @@ html[data-ui="simple"] #adminCard { display: block; }
 .admin-fields input[type="text"] { width: 100%; }
 .admin-file { justify-self: start; min-height: 40px; font-size: 13.5px; }
 .admin-say { margin-bottom: 10px; font-weight: 700; color: var(--ink); }
+
+/* ── 어울리는 톤(12/28) ──────────────────────────────────────────────
+   화면의 톤 한 줄은 단추다: 누르면 더보기가 열리고 "어울리는 톤" 칸이 보인다.
+   칸 안: 네 계절의 비중을 한 가지 색 막대로(길이가 값), 이름과 숫자는 글자색 그대로. 1순위만 굵게 */
+.tone-go { display: inline-flex; align-items: center; gap: 0 6px; max-width: 100%; margin: 0; padding: 1px 6px; border: 0; border-radius: 999px; background: none; color: inherit; font: inherit; line-height: inherit; text-shadow: inherit; white-space: nowrap; cursor: pointer; }
+.tone-go .dot { flex: none; }
+.tone-go span { overflow: hidden; text-overflow: ellipsis; }
+.tone-chev { flex: none; width: 6px; height: 6px; margin: 0 2px 0 0; border: solid currentColor; border-width: 0 1.8px 1.8px 0; transform: rotate(-45deg); opacity: 0.9; }
+.tone-go:focus-visible { outline: 3px solid #F6C36B; outline-offset: 1px; }
+html:not([data-ui="simple"]) #toneCard { display: none; }
+.tone-card { scroll-margin-top: 56px; }
+.tone-body { display: grid; gap: 10px; margin-top: 8px; }
+.tone-say { font-size: 14px; line-height: 1.5; color: var(--ink); }
+.tone-bars { display: grid; gap: 7px; }
+.tone-row { display: grid; grid-template-columns: 62px minmax(0, 1fr) 40px; align-items: center; gap: 10px; font-size: 13.5px; line-height: 1.3; color: var(--ink-2); }
+.tone-row[data-top="1"] { color: var(--ink); font-weight: 800; }
+.tone-track { height: 10px; border-radius: 5px; background: rgba(0, 49, 24, 0.09); overflow: hidden; }
+.tone-track i { display: block; height: 100%; border-radius: 5px; background: #1E7A47; transition: width 0.3s ease; }
+.tone-pct { text-align: right; font-variant-numeric: tabular-nums; }
+.tone-seen { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 13px; line-height: 1.4; color: var(--ink-2); }
+.tone-seen .dot { width: 16px; height: 16px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(13, 16, 34, 0.25); }
+.tone-seen span { margin-right: 6px; font-weight: 700; }
+.tone-seen small { flex-basis: 100%; font-size: 12.5px; color: var(--ink-3); }
+.tone-warn { font-size: 13px; font-weight: 700; line-height: 1.45; color: #8A4B00; }
+.tone-card .tone-tip { margin-top: 10px; color: var(--ink-2); font-weight: 600; }
+.tone-card .fine + .fine { margin-top: 4px; }
+:root[data-theme="dark"] .tone-track { background: rgba(255, 255, 255, 0.14); }
+:root[data-theme="dark"] .tone-track i { background: #4FB07C; }
+:root[data-theme="dark"] .tone-warn { color: #F6C36B; }
+@media (prefers-reduced-motion: reduce) { .tone-track i { transition: none; } }
+/* 찍은 뒤 화면: 추천 순위(톤 이름과 함께)는 작은 꼬리표로 */
+.shot-tone { justify-self: start; margin-top: 3px; padding: 2px 9px; border-radius: 999px; background: #E3F1E8; color: #0B4A28; font-size: 12px; font-style: normal; font-weight: 800; line-height: 1.5; }
+.shot-tone[hidden] { display: none; }

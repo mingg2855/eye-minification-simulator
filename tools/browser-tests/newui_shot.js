@@ -19,7 +19,8 @@ const { chromium } = require('playwright-core');
   const panel = () => page.evaluate(() => {
     const $ = id => document.getElementById(id), vis = el => !!el && !el.hidden && el.getClientRects().length > 0, box = el => { const b = el.getBoundingClientRect(); return { y: Math.round(b.top), h: Math.round(b.height), w: Math.round(b.width) }; };
     const on = document.querySelector('#hudRail [aria-pressed="true"]'), id = on && on.getAttribute('data-id'), p = id && window.Shop.byId(id);
-    return { open: vis($('shotPanel')), flag: document.documentElement.getAttribute('data-shot'), id: id, name: $('shotName').textContent, kind: $('shotKind').textContent, price: $('shotPrice').textContent, line: $('shotLine').textContent,
+    return { open: vis($('shotPanel')), flag: document.documentElement.getAttribute('data-shot'), id: id, name: $('shotName').textContent, kind: $('shotKind').textContent,
+      tone: vis($('shotTone')) ? $('shotTone').textContent : '', rank: on && on.querySelector('em') ? on.querySelector('em').textContent : '', price: $('shotPrice').textContent, line: $('shotLine').textContent,
       pic: vis($('shotPic')) ? ($('shotPic').getAttribute('src') || '').slice(0, 22) : '', picSame: !!on && on.querySelector('img') && on.querySelector('img').getAttribute('src') === $('shotPic').getAttribute('src'),
       base: p && { name: p.brand + ' ' + p.model, short: p.short, price: p.price, A: p.A, DBL: p.DBL }, box: vis($('shotPanel')) ? box($('shotPanel')) : null, vh: innerHeight, vw: innerWidth,
       hidden: ['hudBottom', 'hudRxBox'].map(i => getComputedStyle($(i)).visibility).join(), save: vis($('shotSave')), back: vis($('shotBack')), note: $('shotNote').textContent, verdict: vis($('verdict')),
@@ -42,8 +43,9 @@ const { chromium } = require('playwright-core');
   console.log('카메라 ' + cam);
 
   // 1. 찍기 전: 화면은 움직이고, 아래 단추 묶음은 화면의 30% 아래
-  const lay = await page.evaluate(() => { const r = document.getElementById('hudRail').getBoundingClientRect(); return { top: Math.round(r.top), vh: innerHeight }; });
-  ok('아래 단추 묶음은 화면 높이의 30% 아래', lay.vh - lay.top < lay.vh * 0.3, lay);
+  const lay = await page.evaluate(() => { const r = document.getElementById('hudRail').getBoundingClientRect(), t = document.getElementById('hudTone'), tb = t.getClientRects().length ? t.getBoundingClientRect() : r;      // 톤 한 줄이 보이면 거기부터 센다
+    return { top: Math.round(Math.min(r.top, tb.top)), vh: innerHeight, tone: t.textContent }; });
+  ok('아래 단추 묶음(톤 한 줄부터)은 화면 높이의 30% 아래', lay.vh - lay.top < lay.vh * 0.3, lay);
   const a1 = await sig(); await page.waitForTimeout(500); const a2 = await sig();
   ok('찍기 전에는 화면이 움직인다', a1 !== a2);
   let p = await panel();
@@ -57,6 +59,7 @@ const { chromium } = require('playwright-core');
   ok('찍으면 안경 정보 화면이 뜬다', p.open && p.flag === '1' && p.back, { name: p.name, kind: p.kind, price: p.price });
   ok('제품명은 고른 테의 것', p.base && p.name === p.base.name, [p.name, p.base && p.base.name]);
   ok('간단한 이름과 크기가 같이 나온다', p.base && p.kind.indexOf(p.base.short) === 0 && p.kind.indexOf(p.base.A + '□' + p.base.DBL) > 0, p.kind);
+  ok('추천 순위는 톤 이름과 함께 꼬리표로 나온다(순위 밖의 테면 꼬리표가 없다)', p.rank ? new RegExp('^((봄 웜|여름 쿨|가을 웜|겨울 쿨) 톤 )?추천 ' + p.rank + '위$').test(p.tone) && !/추천/.test(p.kind) : p.tone === '', [p.tone, p.rank, lay.tone]);
   ok('가격표가 읽힌 테면 가격이, 아니면 빈칸', p.base && p.price === (p.base.price ? won(p.base.price) : ''), [p.price, p.base && p.base.price]);
   ok('안경 사진은 고르는 줄의 사진과 같다', /^data:image\//.test(p.pic) && p.picSame, p.pic);
   ok('도수와 결과 한 줄이 같이 나온다', /^도수 .+ · 눈/.test(p.line), p.line);

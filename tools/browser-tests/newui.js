@@ -1,5 +1,5 @@
 // 새 화면: 카메라를 못 쓰는 경우의 안내 화면, 사진으로 해 보기, 화면을 떠났다 돌아오기 시험.
-// node newui.js [nocam|deny|blocked|play|pending|photo|away|noface ...]   (아무것도 안 적으면 전부)
+// node newui.js [nocam|deny|blocked|play|pending|photo|away|noface|tonevague|tonefail|tonelight|nohair|nomodule ...]   (아무것도 안 적으면 전부)
 // IMG=<얼굴 사진> 으로 올릴 사진을 정한다(기본: ../dl/testimg/business-person.png). 결과 그림은 out/nu_*.png
 const { chromium } = require('playwright-core');
 const IMG = process.env.IMG || require('path').join(__dirname, '../dl/testimg/business-person.png');
@@ -9,7 +9,7 @@ const NAMES = ['검정 메탈', '투명 뿔테', '검정 라운드', '호피 뿔
 const ok = (name, cond, extra) => { if (!cond) fail++; console.log((cond ? 'ok   ' : 'FAIL ') + name + (extra !== undefined ? '  ' + JSON.stringify(extra) : '')); };
 const FAKE = ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--use-file-for-fake-video-capture=' + (process.env.CAM || '/tmp/cam/fake.mjpeg')];
 
-async function open(args, init, size) {
+async function open(args, init, size, before) {
   const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox', '--disable-gpu'].concat(args || []) });
   const ctx = await browser.newContext({ viewport: size || { width: 390, height: 800 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, colorScheme: process.env.DARK ? 'dark' : 'light' });
   if (process.env.OFFLINE) await ctx.setOffline(true);          // 한 파일판을 인터넷 없이 열어 볼 때
@@ -19,6 +19,7 @@ async function open(args, init, size) {
   page.on('pageerror', e => logs.push('[pageerror] ' + e.message + ' ' + (e.stack || '').split('\n').slice(0, 3).join(' | ')));
   page.on('console', m => { if (m.type() === 'error' && !/404|Failed to load resource|XNNPACK|TensorFlow Lite/.test(m.text())) logs.push('[error] ' + m.text().slice(0, 300)); });
   if (init) await page.addInitScript(init);
+  if (before) await before(page);                                 // 주소를 가로채는 등, 열기 전에 해 둘 일
   await page.addInitScript(() => { try { if (!sessionStorage.getItem('t')) { localStorage.clear(); sessionStorage.setItem('t', '1'); } } catch (e) {} });
   const t0 = Date.now();
   await page.goto(URL0, { waitUntil: 'load' });
@@ -37,6 +38,27 @@ const view = page => page.evaluate(() => {
     label: $('hudLabel').textContent, labelAll: $('hudLabel').parentNode.textContent.trim(), status: $('hudStatus').textContent, swatches: $('hudColors').children.length,
     sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth, flag: localStorage.getItem('eyeMinifSim.camAsk')
   };
+});
+/* 퍼스널컬러 모듈의 판정을 바꿔 끼운다(색 재기는 그대로 돌리고 결과만 바꾼다). vague: 고른 비중, fail: 못 잼, flicker: 번갈아 웜·쿨 */
+const pcWrap = mode => new Function('(' + (function (mode) {
+  var real; window.__pcCalls = 0;
+  Object.defineProperty(window, 'PersonalColor', { configurable: true, get: function () { return real; }, set: function (v) {
+    real = v; var a = v.analyze;
+    v.analyze = function (c, g, o) {
+      var r = a.call(v, c, g, o), n = window.__pcCalls++;
+      if (!r.ok) return r;
+      if (mode === 'fail') return { ok: false, why: 'gray' };
+      var m = mode === 'vague' ? { spring: 0.24, summer: 0.3, autumn: 0.22, winter: 0.24 }
+        : (n % 2 ? { spring: 0.5, summer: 0.1, autumn: 0.3, winter: 0.1 } : { spring: 0.1, summer: 0.3, autumn: 0.1, winter: 0.5 });
+      r.mix = m; r.order = Object.keys(m).sort(function (p, q) { return m[q] - m[p]; }); r.warm = m.spring + m.autumn; r.light = m.spring + m.summer; r.unsure = v.unsure(m);
+      return r;
+    };
+  } });
+}).toString() + ')(' + JSON.stringify(mode) + ')');
+const toneBox = page => page.evaluate(() => {
+  const $ = id => document.getElementById(id), q = s => document.querySelector(s), text = s => (q(s) || {}).textContent || '';
+  return { now: $('toneNow').textContent, say: text('#toneBody .tone-say'), seen: text('#toneBody .tone-seen'), warn: text('#toneBody .tone-warn'), dots: document.querySelectorAll('#toneBody .tone-seen .dot').length,
+    rows: Array.from(document.querySelectorAll('#toneBody .tone-row')).map(r => ({ name: r.querySelector('.tone-name').textContent, pct: parseInt(r.querySelector('.tone-pct').textContent, 10), top: r.getAttribute('data-top') })) };
 });
 const bootOut = (page, ms) => page.waitForFunction(() => document.getElementById('boot').classList.contains('out'), null, { timeout: ms || 30000 });
 async function upload(page) {
@@ -135,7 +157,9 @@ const cases = {
     await bootOut(page); await page.waitForTimeout(500);
     await upload(page);
     let v = await view(page);
-    ok('사진: 어울리는 순서로 줄을 세우고 1위를 씌운다', /^s\d#1\* s\d#2 s\d#3/.test(v.rail) && /톤에 어울리는 순서예요/.test(v.tone), { rail: v.rail, tone: v.tone, label: v.label });
+    ok('사진: 어울리는 순서로 줄을 세우고 1위를 씌운다', /^s\d#1\* s\d#2 s\d#3/.test(v.rail) && /^((봄 웜|여름 쿨|가을 웜|겨울 쿨)톤에 어울리는 순서예요|여러 톤에 걸쳐 있어요고루 어울리는 순서예요)$/.test(v.tone), { rail: v.rail, tone: v.tone, label: v.label });
+    const tc = await page.evaluate(() => { const $ = id => document.getElementById(id); return { rows: Array.from(document.querySelectorAll('#toneBody .tone-row')).map(r => parseInt(r.querySelector('.tone-pct').textContent, 10)), seen: ($('toneBody').querySelector('.tone-seen') || {}).textContent || '', retry: !$('toneRetry').hidden }; });
+    ok('사진: 톤 칸에 네 계절의 비중(합 100%)과 잰 색이 있고, 다시 재기 단추는 없다', tc.rows.length === 4 && tc.rows.reduce((a, b) => a + b, 0) === 100 && /피부/.test(tc.seen) && !tc.retry, tc);
     ok('사진: 줄 아래에는 간단한 이름 하나만', NAMES.includes(v.label) && v.labelAll === v.label, v.labelAll);
     ok('사진: 결과 한 문장', /^눈이 \d\.\d% 작아 보여요$/.test(v.line) && /달라 보여요 · 눈동자 11\.7 → \d+\.\d\smm/.test(v.sub), v.line + ' / ' + v.sub);
     ok('사진: 옆으로 넘치지 않는다', v.sw <= v.cw, { sw: v.sw, cw: v.cw });
@@ -224,6 +248,67 @@ const cases = {
     ok('얼굴 없음: 카메라 화면에서 얼굴을 비춰 달라고 알린다', v.live && !v.gate && /얼굴을 화면 가운데에/.test(v.chip) && !/#1/.test(v.rail) && v.tone === '', { chip: v.chip, rail: v.rail, line: v.line });
     await page.screenshot({ path: 'out/nu_noface.png' });
     await done(s, 'noface');
+  },
+  /* 어울리는 톤: 1순위가 35% 아래면 계절 이름을 말하지 않는다(판정 결과를 고르게 바꿔서 본다) */
+  async tonevague() {
+    const s = await open(FAKE, pcWrap('vague'));
+    const page = s.page;
+    await bootOut(page, 120000); await page.waitForTimeout(900);
+    const v = await view(page), c = await toneBox(page);
+    ok('뚜렷하지 않음: 계절 이름 없이 고루 어울리는 순서라고 알린다', v.tone === '여러 톤에 걸쳐 있어요고루 어울리는 순서예요' && !/(봄 웜|여름 쿨|가을 웜|겨울 쿨)/.test(v.tone), v.tone);
+    ok('뚜렷하지 않음: 그래도 순서를 세우고 1위를 씌운다', /^s\d#1\* s\d#2 s\d#3/.test(v.rail), v.rail);
+    ok('뚜렷하지 않음: 톤 칸에도 1순위를 내세우지 않는다', c.now === '뚜렷하지 않아요' && c.rows.length === 4 && c.rows.every(r => r.top === '0') && c.rows[0].pct < 35 && /뚜렷하게 기울지 않았어요/.test(c.say), c);
+    await page.screenshot({ path: 'out/nu_tonevague.png' });
+    await page.click('#hudShot'); await page.waitForTimeout(800);
+    const chip = await page.evaluate(() => { const e = document.getElementById('shotTone'); return e.hidden ? '' : e.textContent; });
+    ok('뚜렷하지 않음: 찍은 뒤 꼬리표에도 계절 이름이 없다', /^추천 [123]위$/.test(chip), chip);
+    await done(s, 'tonevague');
+  },
+  /* 어울리는 톤: 색을 못 재는 영상(흑백 등)이면 까닭을 알리고, 화면은 그대로 쓸 수 있다 */
+  async tonefail() {
+    const s = await open(FAKE, pcWrap('fail'));
+    const page = s.page;
+    await bootOut(page, 120000);
+    await page.waitForFunction(() => /잘 안 보여요/.test(document.getElementById('hudTone').textContent), null, { timeout: 20000 });
+    const v = await view(page), c = await toneBox(page);
+    ok('못 잼: 밝은 곳에서 다시 해 보라고 알린다', /얼굴 색이 잘 안 보여요/.test(v.tone) && /밝은 곳/.test(v.tone), v.tone);
+    ok('못 잼: 순위 번호는 붙이지 않지만 화면은 그대로 쓴다', v.live && !v.gate && !/#\d/.test(v.rail) && /^눈이 \d+\.\d% 작아 보여요$/.test(v.line), { rail: v.rail, line: v.line });
+    ok('못 잼: 톤 칸에도 까닭이 나온다', c.rows.length === 0 && /잘 안 보여요/.test(c.say) && c.now === '', c);
+    await page.screenshot({ path: 'out/nu_tonefail.png' });
+    await done(s, 'tonefail');
+  },
+  /* 어울리는 톤: 재는 동안 결과가 많이 흔들리면 더 재고(여덟 번까지), 그래도 흔들리면 조명을 확인하라고 알린다 */
+  async tonelight() {
+    const s = await open(FAKE, pcWrap('flicker'));
+    const page = s.page;
+    await bootOut(page, 120000);
+    await page.waitForFunction(() => document.querySelectorAll('#toneBody .tone-row').length === 4, null, { timeout: 20000 });
+    const c = await toneBox(page), n = await page.evaluate(() => window.__pcCalls);
+    ok('빛이 흔들림: 네 번이 아니라 여덟 번 잰다', n === 8, n);
+    ok('빛이 흔들림: 조명을 확인하라고 알린다', /빛이 달라졌어요/.test(c.warn) && /조명을 확인/.test(c.warn), c.warn);
+    await done(s, 'tonelight');
+  },
+  /* 어울리는 톤: 머리카락 모델을 못 읽어도 피부와 눈 색으로 잰다 */
+  async nohair() {
+    if (/^file:/.test(URL0)) { console.log('건너뜀 nohair: 한 파일판은 모델이 파일 안에 있다'); return; }
+    const s = await open(FAKE, null, null, page => page.route('**/hair_segmenter.model.js', r => r.abort()));
+    const page = s.page;
+    await bootOut(page, 120000); await page.waitForTimeout(900);
+    const v = await view(page), c = await toneBox(page);
+    ok('머리카락 모델 없음: 그래도 톤과 순서가 나온다', /톤에 어울리는 순서예요$|고루 어울리는 순서예요$/.test(v.tone) && /^s\d#1\*/.test(v.rail), v.tone + ' / ' + v.rail);
+    ok('머리카락 모델 없음: 피부와 눈 색으로 봤다고 알린다', c.rows.length === 4 && c.dots === 1 && /머리카락은 재지 못해서/.test(c.seen), c.seen);
+    await done(s, 'nohair');
+  },
+  /* 어울리는 톤: 모듈 파일을 못 읽으면 예전 규칙으로 잰다 */
+  async nomodule() {
+    if (/^file:/.test(URL0)) { console.log('건너뜀 nomodule: 한 파일판은 모듈이 파일 안에 있다'); return; }
+    const s = await open(FAKE, null, null, page => page.route('**/js/personal-color.js', r => r.abort()));
+    const page = s.page;
+    await bootOut(page, 120000); await page.waitForTimeout(900);
+    const v = await view(page), c = await toneBox(page);
+    ok('모듈 없음: 예전 규칙으로 톤과 순서가 나온다', /^(봄 웜|여름 쿨|가을 웜|겨울 쿨)톤에 어울리는 순서예요$/.test(v.tone) && /^s\d#1\*/.test(v.rail), v.tone + ' / ' + v.rail);
+    ok('모듈 없음: 톤 칸은 비중 막대 없이 이름만', c.rows.length === 0 && /^(봄 웜|여름 쿨|가을 웜|겨울 쿨) · /.test(c.say) && /눈썹/.test(c.seen), c);
+    await done(s, 'nomodule');
   }
 };
 

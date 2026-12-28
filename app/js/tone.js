@@ -6,6 +6,9 @@
  *       기준값은 일반적인 피부색 범위에서 잡은 규칙이고, 전문가 진단 자료로 학습한 값이 아니다. 조명에 따라 결과가 달라질 수 있다.
  * 추천: 계절별 테 색 궁합 표 + 얼굴 폭과 테 전체 폭의 차이 + (도수가 있으면) 렌즈 가장자리 두께.
  *       성별·희망 가격 같은 입력은 받지 않는다.
+ *
+ * 12/28부터 계절 판정은 personal-color.js(피부·머리·눈의 색으로 배운 판정식)가 맡는다. 이 파일의 measure·classify는
+ * 그 모듈이 없거나 돌지 않을 때만 쓰는 예전 규칙이고, rank(순서 매기기)와 색 바꾸기 함수는 그대로 같이 쓴다.
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
@@ -27,6 +30,12 @@
     return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
   }
   function rgbToLab(r, g, b) { return linToLab(toLin(r), toLin(g), toLin(b)); }
+  /* Lab(D65) → 화면 색 글자. 잰 색을 점으로 보여 줄 때 쓴다 */
+  function labHex(L, a, b) {
+    function inv(t) { var c = t * t * t; return c > 0.008856 ? c : (t - 16 / 116) / 7.787; }
+    var fy = (L + 16) / 116, X = inv(fy + a / 500) * 0.95047, Y = inv(fy), Z = inv(fy - b / 200) * 1.08883;
+    return hex([fromLin(3.2404542 * X - 1.5371385 * Y - 0.4985314 * Z), fromLin(-0.969266 * X + 1.8760108 * Y + 0.041556 * Z), fromLin(0.0556434 * X - 0.2040259 * Y + 1.0572252 * Z)]);
+  }
   function hex(rgb) { return '#' + rgb.map(function (v) { var t = Math.round(clamp(v, 0, 255)).toString(16); return t.length < 2 ? '0' + t : t; }).join(''); }
 
   function median(a) { if (!a.length) return NaN; var s = a.slice().sort(function (x, y) { return x - y; }), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
@@ -177,14 +186,15 @@
   /* 얼굴 폭(관자놀이 사이)과 테 전체 폭. 같거나 테가 1 mm쯤 좁을 때 가장 좋고, 7 mm 벗어나면 0.37 */
   function sizeScore(total, faceW) { var d = (total - (faceW - 1)) / 7; return Math.exp(-d * d); }
 
-  /* items: [{ id, color, total, et(가장자리 최대 두께 mm, 없으면 null) }], ctx: { season, faceW, se(등가구면 도수) }
+  /* items: [{ id, color, total, et(가장자리 최대 두께 mm, 없으면 null) }], ctx: { season, faceW, se(등가구면 도수), colorScore }
+   * colorScore(color) → 0~1 을 주면 계절 하나의 표 대신 그 값을 색 점수로 쓴다(계절의 비중으로 섞은 점수: PersonalColor.frameScore).
    * → 점수 순 목록 [{ id, score, color, size, thin, fit: 'good'|'wide'|'narrow' }] */
   function rank(items, ctx) {
     var useEt = Math.abs(ctx.se || 0) >= 0.75 && items.some(function (it) { return it.et > 0; });
     var ets = items.map(function (it) { return it.et; }).filter(function (v) { return v > 0; });
     var etLo = Math.min.apply(null, ets), etHi = Math.max.apply(null, ets);
     var out = items.map(function (it) {
-      var c = affinity(ctx.season, it.color), s = ctx.faceW > 0 ? sizeScore(it.total, ctx.faceW) : 0.6;
+      var c = ctx.colorScore ? ctx.colorScore(it.color) : affinity(ctx.season, it.color), s = ctx.faceW > 0 ? sizeScore(it.total, ctx.faceW) : 0.6;
       var t = useEt && it.et > 0 ? (etHi > etLo ? 1 - (it.et - etLo) / (etHi - etLo) : 1) : 0.5;
       var score = useEt ? 0.45 * c + 0.33 * s + 0.22 * t : 0.56 * c + 0.44 * s;
       var d = ctx.faceW > 0 ? it.total - ctx.faceW : 0;
@@ -194,6 +204,6 @@
     return out;
   }
 
-  return { rgbToLab: rgbToLab, hex: hex, measure: measure, features: features, merge: merge, classify: classify,
+  return { rgbToLab: rgbToLab, hex: hex, labHex: labHex, measure: measure, features: features, merge: merge, classify: classify,
            SEASONS: SEASONS, AFFINITY: AFFINITY, affinity: affinity, sizeScore: sizeScore, rank: rank, HUE_MID: HUE_MID, L_MID: L_MID };
 });

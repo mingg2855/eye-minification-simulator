@@ -23,6 +23,7 @@
   var MP_VERSION = '0.10.21';
   var CDN = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@' + MP_VERSION;
   var MODEL_URL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+  var HAIR_URL = 'https://storage.googleapis.com/mediapipe-models/image_segmenter/hair_segmenter/float32/latest/hair_segmenter.tflite';
 
   function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
@@ -270,7 +271,7 @@
 
   /* ── MediaPipe 불러오기 ────────────────────────────────────────────── */
   var landmarker = null, loading = null, loadedFrom = null;
-  var kit = null;                 // 엔진을 한 번 더 만들 때 쓰는 재료 { vision, fileset, base }
+  var kit = null;                 // 엔진을 한 번 더 만들 때 쓰는 재료 { vision, fileset, base, hair }. hair: 머리카락 모델을 주는 함수
   var videoLm = null, videoLoading = null;
 
   function attempts() {
@@ -280,7 +281,7 @@
     if (typeof location !== 'undefined' && location.protocol !== 'file:') {
       /* 이 페이지와 함께 올려 둔 파일. 모델은 어떤 서버에서도 열리도록 base64 글자를 담은 JS 모듈로 둔다. */
       var base = new URL('vendor/mediapipe/', document.baseURI).href;
-      list.push({ name: 'local', bundle: base + 'vision_bundle.js', wasm: base + 'wasm', modelModule: base + 'face_landmarker.model.js' });
+      list.push({ name: 'local', bundle: base + 'vision_bundle.js', wasm: base + 'wasm', modelModule: base + 'face_landmarker.model.js', hairModule: base + 'hair_segmenter.model.js' });
     }
     list.push({ name: 'cdn', bundle: CDN + '/vision_bundle.mjs', wasm: CDN + '/wasm', model: MODEL_URL });
     return list;
@@ -300,14 +301,17 @@
   }
 
   async function tryLoad(src) {
-    var bundleUrl = src.bundle, fileset = null, base = { delegate: 'CPU' };
+    var bundleUrl = src.bundle, fileset = null, base = { delegate: 'CPU' }, hair = null;
     if (src.embed) {
-      var parts = await src.embed();                       // { bundle, fileset, modelBuffer }
+      var parts = await src.embed();                       // { bundle, fileset, modelBuffer, hairBuffer() }
       bundleUrl = parts.bundle; fileset = parts.fileset; base.modelAssetBuffer = parts.modelBuffer;
+      if (parts.hairBuffer) hair = function () { return Promise.resolve().then(parts.hairBuffer); };
     } else if (src.modelModule) {
       base.modelAssetBuffer = base64Bytes((await import(src.modelModule)).default);
+      hair = function () { return import(src.hairModule).then(function (m) { return base64Bytes(m.default); }); };
     } else {
       base.modelAssetPath = src.model;
+      hair = function () { return Promise.resolve(HAIR_URL); };
     }
     var vision = await import(bundleUrl);
     if (!fileset) fileset = await vision.FilesetResolver.forVisionTasks(src.wasm);
@@ -315,7 +319,7 @@
       baseOptions: base, runningMode: 'IMAGE', numFaces: 1,
       outputFaceBlendshapes: false, outputFacialTransformationMatrixes: false
     });
-    kit = { vision: vision, fileset: fileset, base: base };
+    kit = { vision: vision, fileset: fileset, base: base, hair: hair };
     return lm;
   }
 
@@ -336,6 +340,15 @@
       throw lastErr || new Error('얼굴 인식 엔진을 불러오지 못했어요');
     })();
     return loading;
+  }
+
+  /* 머리카락 모델(퍼스널컬러 판정용)을 만들 재료. 얼굴 인식과 같은 프로그램을 쓰고 모델만 하나 더 읽는다.
+   * → { vision, fileset, model }  model: 모델 파일의 바이트(함께 올려 둔 파일) 또는 주소(인터넷에서 받는 경우) */
+  function hairKit() {
+    return load().then(function () {
+      if (!kit.hair) throw new Error('머리카락 모델이 없어요');
+      return kit.hair().then(function (model) { return { vision: kit.vision, fileset: kit.fileset, model: model }; });
+    });
   }
 
   /* 캔버스에서 얼굴을 찾는다. 얼굴이 없으면 null */
@@ -376,7 +389,7 @@
     finalize: finalize, rescale: rescale, manualGeometry: manualGeometry, guessGeometry: guessGeometry,
     vdFromBridge: vdFromBridge, bridgeAheadOf: bridgeAheadOf, headBackAxis: headBackAxis, BRIDGE: BRIDGE, LIDS: LIDS, VD_BASE: VD_BASE, BRIDGE_BASE: BRIDGE_BASE, VD_SLOPE: VD_SLOPE,
     fromLandmarks: fromLandmarks, meshOf: meshOf, MESH: MESH, load: load, detect: detect,
-    loadVideo: loadVideo, track: track,
+    loadVideo: loadVideo, track: track, hairKit: hairKit,
     loadedFrom: function () { return loadedFrom; }
   };
 });

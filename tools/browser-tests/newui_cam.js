@@ -13,7 +13,7 @@ const { chromium } = require('playwright-core');
   const logs = [];
   page.on('request', r => { if (process.env.OFFLINE && /^https?:/.test(r.url())) logs.push('[바깥 주소를 불렀다] ' + r.url().slice(0, 120)); });
   page.on('pageerror', e => logs.push('[pageerror] ' + e.message + ' ' + (e.stack || '').split('\n').slice(0, 4).join(' | ')));
-  page.on('console', m => { if ((m.type() === 'error' || m.type() === 'warning') && !/404|XNNPACK|willReadFrequently|face_landmarker_graph|gl_context|inference_feedback_manager|GPU stall|TensorFlow Lite|Graph successfully/.test(m.text())) logs.push('[' + m.type() + '] ' + m.text()); });
+  page.on('console', m => { if ((m.type() === 'error' || m.type() === 'warning') && !/404|XNNPACK|willReadFrequently|face_landmarker_graph|image_segmenter_graph|gl_context|inference_feedback_manager|GPU stall|TensorFlow Lite|Graph successfully/.test(m.text())) logs.push('[' + m.type() + '] ' + m.text()); });
   const shot = async name => { await page.screenshot({ path: 'out/nuc_' + tag + '_' + name + '.png' }); };
   const stats = () => page.evaluate(() => { const s = window.Live.stats(); return s && { fps: +s.fps.toFixed(1), ms: +s.ms.toFixed(1), size: s.width + 'x' + s.height, every: s.every }; });
   const view = () => page.evaluate(() => {
@@ -30,7 +30,9 @@ const { chromium } = require('playwright-core');
   });
   // 로딩 화면이 걷힌 때를 적어 둔다(들어온 때부터 잰 밀리초)
   await page.addInitScript(() => { document.addEventListener('DOMContentLoaded', () => { const b = document.getElementById('boot'); if (!b) return;
-    new MutationObserver(() => { if (b.classList.contains('out') && !window.__bootOutAt) window.__bootOutAt = performance.now(); }).observe(b, { attributes: true, attributeFilter: ['class'] }); }); });
+    new MutationObserver(() => { if (b.classList.contains('out') && !window.__bootOutAt) window.__bootOutAt = performance.now(); }).observe(b, { attributes: true, attributeFilter: ['class'] });
+    const n = document.getElementById('bootNote'); window.__bootNotes = [];                    // 로딩 화면 아래 한 줄이 바뀔 때마다 적어 둔다
+    new MutationObserver(() => { window.__bootNotes.push(n.textContent); }).observe(n, { childList: true, characterData: true, subtree: true }); }); });
   const t0 = Date.now();
   await page.goto(process.env.URL || 'http://127.0.0.1:8765/index.html', { waitUntil: 'load' });
   await page.evaluate(() => { try { localStorage.clear(); } catch (e) {} });
@@ -47,7 +49,11 @@ const { chromium } = require('playwright-core');
   ok('로딩 화면(브랜드 화면)은 적어도 5초 동안 보인다', bootAt >= 4900, Math.round(bootAt));
   v = await view();
   ok('로딩 화면이 걷히면 바로 카메라 화면', v.live && !v.gate && !v.sample, v);
-  ok('얼굴을 이미 찾았고 어울리는 순서로 줄을 세웠다', !v.chip && /#1/.test(v.rail) && /톤에 어울리는/.test(v.tone), v.rail);
+  // 어울리는 톤(퍼스널컬러 모듈): 계절 이름을 말하거나, 1순위가 35% 아래면 이름을 말하지 않는다
+  const SEASON = '(봄 웜|여름 쿨|가을 웜|겨울 쿨)', toneSure = new RegExp('^' + SEASON + '톤에 어울리는 순서예요$'), toneVague = /^여러 톤에 걸쳐 있어요고루 어울리는 순서예요$/;
+  ok('얼굴을 이미 찾았고 어울리는 순서로 줄을 세웠다', !v.chip && /#1/.test(v.rail) && (toneSure.test(v.tone) || toneVague.test(v.tone)), v.rail + ' / ' + v.tone);
+  const bootNotes = await page.evaluate(() => window.__bootNotes || []);
+  ok('로딩 화면에서 톤을 찾는 동안 하얀 빛 안내를 보여 줬다', bootNotes.some(t => /톤을 찾고 있어요/.test(t) && /하얀 빛/.test(t)), bootNotes);
   ok('1위 테를 씌워 놓았다', /^s\d#1\*/.test(v.rail), v.rail);
   ok('줄 아래에는 간단한 이름 하나만(제품명·가격·까닭 없음)', NAMES.includes(v.label) && v.labelAll === v.label, v.labelAll);
   ok('줄의 단추 이름에도 제품명·가격이 없다', !/[A-Z]{3}|원|\d{2}/.test(v.titles) && NAMES.every(n => v.titles.includes(n)), v.titles);
@@ -56,13 +62,16 @@ const { chromium } = require('playwright-core');
     const r = id => { const e = document.getElementById(id); if (!e || e.hidden || !e.getClientRects().length) return null; const b = e.getBoundingClientRect(); return { x: Math.round(b.left), y: Math.round(b.top), w: Math.round(b.width), h: Math.round(b.height), cx: Math.round(b.left + b.width / 2), cy: Math.round(b.top + b.height / 2) }; };
     const side = document.querySelector('.hud-side');
     return { vw: innerWidth, vh: innerHeight, more: r('hudMore'), sideButtons: Array.from(side.querySelectorAll('button')).filter(b => !b.hidden).map(b => b.id), rx: r('hudRxBox'), slide: r('hudSlide'), shot: r('hudShot'), before: r('hudBefore'),
-      verdict: r('verdict'), rail: r('hudRail'), label: r('hudLabel'), chip: document.getElementById('liveChip').getClientRects().length > 0 };
+      verdict: r('verdict'), rail: r('hudRail'), label: r('hudLabel'), chip: document.getElementById('liveChip').getClientRects().length > 0,
+      tone: r('hudTone'), toneGo: (() => { const e = document.querySelector('#hudTone .tone-go'); if (!e) return null; const b = e.getBoundingClientRect(); return { x: Math.round(b.left), y: Math.round(b.top), w: Math.round(b.width), h: Math.round(b.height) }; })() };
   });
   ok("왼쪽 위의 '실시간' 문구는 없다", !lay.chip);
   ok('오른쪽 위에는 더보기만 있다', lay.sideButtons.join() === 'hudMore' && lay.more.cx > lay.vw - 80 && lay.more.y < 40, lay.sideButtons);
   ok('도수는 오른쪽 가장자리의 가는 세로 막대(더보기 아래, 안경테 줄 위)', lay.rx && lay.rx.x + lay.rx.w > lay.vw - 12 && lay.rx.w <= 50 && lay.slide.h > lay.slide.w * 1.8 && lay.rx.y > lay.more.y + lay.more.h - 4 && lay.rx.y + lay.rx.h <= lay.rail.y + 2, { rx: lay.rx, slide: lay.slide, rail: lay.rail });
   ok('결과 한 줄은 맨 위 가운데의 작은 알약', lay.verdict && Math.abs(lay.verdict.cx - lay.vw / 2) <= 4 && lay.verdict.y + lay.verdict.h < 110 && lay.verdict.h <= 60, lay.verdict);
-  ok('아래 단추 묶음은 화면 높이의 30% 아래', lay.vh - lay.rail.y < lay.vh * 0.3, { from: lay.rail.y, vh: lay.vh, share: +((lay.vh - lay.rail.y) / lay.vh).toFixed(3) });
+  ok('톤 한 줄은 안경테 줄 바로 위에 한 줄로, 화면 안에', lay.tone && lay.toneGo && lay.tone.h <= 26 && lay.tone.y + lay.tone.h <= lay.rail.y + 2 && lay.toneGo.x >= 4 && lay.toneGo.x + lay.toneGo.w <= lay.vw - 4, { tone: lay.tone, go: lay.toneGo, rail: lay.rail.y });
+  const bottomFrom = Math.min(lay.rail.y, lay.tone ? lay.tone.y : lay.rail.y);                 // 톤 한 줄도 아래 묶음에 넣어 센다
+  ok('아래 단추 묶음(톤 한 줄부터)은 화면 높이의 30% 아래', lay.vh - bottomFrom < lay.vh * 0.3, { from: bottomFrom, vh: lay.vh, share: +((lay.vh - bottomFrom) / lay.vh).toFixed(3) });
   ok('찍기 단추는 맨 아래 가운데', lay.shot && Math.abs(lay.shot.cx - lay.vw / 2) <= 6 && lay.shot.y + lay.shot.h > lay.vh - 30 && lay.shot.y > lay.label.y, lay.shot);
   if (phone) ok('쓰기 전 단추는 찍기 왼쪽, 같은 줄', lay.before && lay.before.x + lay.before.w <= lay.shot.x && Math.abs(lay.before.cy - lay.shot.cy) < 24, lay.before);
   else ok('나란히 보는 화면에는 쓰기 전 단추가 없다', !lay.before, lay.before);
@@ -74,6 +83,41 @@ const { chromium } = require('playwright-core');
   ok('왼쪽 위 단추는 없다', v.pills.length === 0, v.pills);
   await shot('1live');
   console.log('로딩 화면이 걷히기까지', ((tBoot - t0) / 1000).toFixed(1) + '초(다시 불러온 시간 포함) |', JSON.stringify(await stats()));
+
+  // 어울리는 톤 칸: 톤 한 줄을 누르면 더보기가 열리고 네 계절의 비중, 잰 색, 하얀 빛 안내가 보인다
+  const toneCard = () => page.evaluate(() => {
+    const $ = id => document.getElementById(id), vis = el => !!el && !el.hidden && el.getClientRects().length > 0, q = s => document.querySelector(s);
+    const c = $('toneCard').getBoundingClientRect(), s = $('sheet').getBoundingClientRect();
+    return { open: document.documentElement.getAttribute('data-sheet') === '1', inView: vis($('toneCard')) && c.top >= s.top - 2 && c.top < s.top + s.height * 0.5,
+      now: $('toneNow').textContent, say: (q('#toneBody .tone-say') || {}).textContent || '',
+      rows: Array.from(document.querySelectorAll('#toneBody .tone-row')).map(r => ({ name: r.querySelector('.tone-name').textContent, pct: parseInt(r.querySelector('.tone-pct').textContent, 10), w: Math.round(r.querySelector('.tone-track i').getBoundingClientRect().width), top: r.getAttribute('data-top') })),
+      seen: (q('#toneBody .tone-seen') || {}).textContent || '', dots: document.querySelectorAll('#toneBody .tone-seen .dot').length,
+      tip: vis(q('#toneCard .tone-tip')) ? q('#toneCard .tone-tip').textContent : '', retry: vis($('toneRetry')), line: $('hudTone').textContent,
+      words: ($('sheet').textContent + ' ' + $('hud').textContent).replace(/\s+/g, ' ') };
+  });
+  const tone0 = v.tone, sure = toneSure.test(tone0), season = sure ? tone0.replace('톤에 어울리는 순서예요', '') : '';
+  await page.click('#hudTone .tone-go'); await page.waitForTimeout(900);
+  let card = await toneCard();
+  ok('톤 한 줄을 누르면 더보기가 열리고 어울리는 톤 칸이 보인다', card.open && card.inView, { open: card.open, inView: card.inView });
+  ok('네 계절의 비중이 큰 순서로 나오고 더하면 100%', card.rows.length === 4 && card.rows.reduce((a, r) => a + r.pct, 0) === 100 && card.rows.every((r, i) => i === 0 || card.rows[i - 1].pct >= r.pct) && new Set(card.rows.map(r => r.name)).size === 4 && card.rows.every(r => new RegExp('^' + SEASON + '$').test(r.name)), card.rows);
+  ok('막대 길이는 비중을 따른다', card.rows.length === 4 && card.rows[0].w > 20 && card.rows.every((r, i) => i === 0 || card.rows[i - 1].w >= r.w), card.rows.map(r => r.w));
+  ok('칸의 1순위와 화면의 톤 한 줄이 같다(35% 아래면 이름을 말하지 않는다)', sure ? (card.now === season && card.rows[0].name === season && card.rows[0].top === '1' && card.rows[0].pct >= 35 && card.say.indexOf(season + '에 가장 가깝고') === 0)
+    : (card.now === '뚜렷하지 않아요' && card.rows[0].pct <= 35 && card.rows[0].top === '0'), { line: tone0, now: card.now, say: card.say });
+  ok('잰 색(피부, 머리)을 보여 준다: 머리카락 모델이 돌았다', card.dots === 2 && /피부/.test(card.seen) && /머리/.test(card.seen), card.seen);
+  ok('하얀 빛에서 재라는 안내가 있다', /하얀 빛/.test(card.tip) && /노란 조명/.test(card.tip), card.tip);
+  ok("화면 글에 '진단'이라는 말이 없다", !/진단/.test(card.words));
+  ok('카메라에서는 다시 재기 단추가 있다', card.retry);
+  await shot('1tone');
+  await page.click('#toneRetry');
+  await page.waitForFunction(() => /톤을 찾는 중/.test(document.getElementById('hudTone').textContent), null, { timeout: 4000 });
+  card = await toneCard();
+  ok('다시 재기: 재는 중이라고 알리고 하얀 빛 안내를 다시 보여 준다', /하얀 빛/.test(card.line) && card.now === '재는 중…' && card.rows.length === 0 && /재고 있어요/.test(card.say), { line: card.line, now: card.now, say: card.say });
+  await page.waitForFunction(() => document.querySelectorAll('#toneBody .tone-row').length === 4, null, { timeout: 20000 });
+  card = await toneCard();
+  ok('다시 재기: 잠시 뒤 결과가 다시 나온다', card.rows.reduce((a, r) => a + r.pct, 0) === 100 && (toneSure.test(card.line) || toneVague.test(card.line)) && card.retry, { line: card.line, rows: card.rows.map(r => r.name + ' ' + r.pct) });
+  await page.click('#sheetClose'); await page.waitForTimeout(600);
+  v = await view();
+  ok('톤 칸을 닫으면 다시 카메라 화면이고 1위 테가 씌워져 있다', v.live && !v.gate && /^s\d#1\*/.test(v.rail), v.rail);
 
   // 도수: 세로 막대(위로 올릴수록 높은 도수)와 위아래 화살표
   const box = await page.locator('#hudSlide').boundingBox();
