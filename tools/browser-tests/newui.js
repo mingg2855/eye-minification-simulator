@@ -1,5 +1,6 @@
 // 새 화면: 카메라를 못 쓰는 경우의 안내 화면, 사진으로 해 보기, 화면을 떠났다 돌아오기 시험.
-// node newui.js [nocam|deny|blocked|play|pending|photo|away|noface|tonevague|tonefail|tonelight|nohair|nomodule ...]   (아무것도 안 적으면 전부)
+// node newui.js [nocam|deny|blocked|play|pending|photo|shortphoto|adjust|away|noface|tonevague|tonefail|tonelight|nohair|nomodule ...]   (아무것도 안 적으면 전부)
+// photo, shortphoto, adjust 는 W=1366 H=768 처럼 창 크기를 주면 그 크기로 본다(기본은 휴대폰 390×800)
 // IMG=<얼굴 사진> 으로 올릴 사진을 정한다(기본: ../dl/testimg/business-person.png). 결과 그림은 out/nu_*.png
 const { chromium } = require('playwright-core');
 const IMG = process.env.IMG || require('path').join(__dirname, '../dl/testimg/business-person.png');
@@ -66,6 +67,43 @@ async function upload(page) {
   await page.waitForFunction(() => /내 사진/.test(document.getElementById('photoNow').textContent), null, { timeout: 150000 });
   await page.waitForTimeout(1200);
 }
+/* 시험용 사진을 그 자리에서 만든다(브라우저의 캔버스로). box 가 있으면 IMG 에서 그 범위([x, y, 폭, 높이], 원본에 대한 비율)를 오려 내고, 없으면 얼굴이 없는 무늬 그림 */
+async function makePng(page, box) {
+  const src = box ? 'data:image/' + (/\.jpe?g$/i.test(IMG) ? 'jpeg' : 'png') + ';base64,' + require('fs').readFileSync(IMG).toString('base64') : null;
+  const url = await page.evaluate(async ({ src, box }) => {
+    const c = document.createElement('canvas'), g = c.getContext('2d');
+    if (!src) {
+      c.width = 1280; c.height = 720; g.fillStyle = '#5a7896'; g.fillRect(0, 0, 1280, 720); g.strokeStyle = '#c8c8c8'; g.lineWidth = 2;
+      for (let i = 0; i < 1280; i += 80) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 720); g.stroke(); }
+      for (let j = 0; j < 720; j += 80) { g.beginPath(); g.moveTo(0, j); g.lineTo(1280, j); g.stroke(); }
+      return c.toDataURL('image/png');
+    }
+    const im = new Image(); im.src = src; await im.decode();
+    c.width = Math.round(im.naturalWidth * box[2]); c.height = Math.round(im.naturalHeight * box[3]);
+    g.drawImage(im, -Math.round(im.naturalWidth * box[0]), -Math.round(im.naturalHeight * box[1]));
+    return c.toDataURL('image/png');
+  }, { src, box });
+  return { name: box ? 'crop.png' : 'pattern.png', mimeType: 'image/png', buffer: Buffer.from(url.split(',')[1], 'base64') };
+}
+/* 눈 위치 맞추기 화면: 동그라미가 그림(캔버스) 위의 제자리에 있는지. 그림이 칸 안에서 놓인 자리를 캔버스의 object-fit 값으로 셈해서 견준다 */
+const rings = page => page.evaluate(() => {
+  const $ = id => document.getElementById(id), svg = $('adjustLayer'), cv = $('cvBefore');
+  if (!svg || svg.hasAttribute('hidden')) return null;               // SVG 요소에는 hidden 속성값(.hidden)이 없어 속성으로 본다
+  const vb = svg.getAttribute('viewBox').split(' ').map(Number), cr = cv.getBoundingClientRect(), cs = getComputedStyle(cv), ar = vb[2] / vb[3];
+  let cw = cr.width, ch = cr.width / ar; if (ch > cr.height) { ch = cr.height; cw = ch * ar; }
+  const pos = cs.objectPosition.split(' '), at = (v, room) => /%$/.test(v) ? parseFloat(v) / 100 * room : parseFloat(v);
+  const fx = at(pos[0], cr.width - cw), fy = at(pos[1], cr.height - ch);
+  const out = { mode: $('viewer').getAttribute('data-mode'), sheet: document.documentElement.getAttribute('data-sheet'), pic: [cr.left + fx, cr.top + fy, cw, ch].map(Math.round), bar: Math.round($('adjustBar').getBoundingClientRect().top), list: [] };
+  svg.querySelectorAll('.ring').forEach(r => {
+    const b = r.getBoundingClientRect(), cx = +r.getAttribute('cx'), cy = +r.getAttribute('cy');
+    out.list.push({ x: b.left + b.width / 2, y: b.top + b.height / 2, w: b.width, h: b.height, wantX: cr.left + fx + (cx - vb[0]) / vb[2] * cw, wantY: cr.top + fy + (cy - vb[1]) / vb[3] * ch });
+  });
+  return out;
+});
+const ringsOk = r => !!r && r.list.length === 2 && r.list.every(q => Math.abs(q.x - q.wantX) <= 1.5 && Math.abs(q.y - q.wantY) <= 1.5 && Math.abs(q.w - q.h) <= 1.5 && q.w >= 6);
+const ringsSay = r => r && { mode: r.mode, sheet: r.sheet, pic: r.pic, bar: r.bar, list: r.list.map(q => [q.x, q.y, q.wantX, q.wantY, q.w, q.h].map(Math.round).join(',')) };
+const noCam = () => { try { Object.defineProperty(navigator, 'mediaDevices', { value: undefined, configurable: true }); } catch (e) {} };
+const sizeArg = () => process.env.W ? { width: +process.env.W, height: +process.env.H } : undefined;
 function done(s, name) { ok(name + ': 콘솔 오류 없음', s.logs.length === 0, s.logs.length ? s.logs : undefined); return s.browser.close(); }
 
 const cases = {
@@ -210,6 +248,75 @@ const cases = {
     await done(s, 'photo');
   },
   /* 화면을 떠났다가 돌아오기 */
+  /* 얼굴이 꽉 찬 낮은 사진: 사진이 화면보다 낮으면 남는 곳은 화면 바탕색 그대로다(전에는 사진의 맨 가장자리 줄을 늘여 채워서 줄무늬가 보였다) */
+  async shortphoto() {
+    const s = await open([], noCam, sizeArg());
+    const page = s.page, tag = process.env.W ? process.env.W + 'x' + process.env.H : 'phone';
+    await bootOut(page); await page.waitForTimeout(500);
+    await page.setInputFiles('#fileInput', await makePng(page, [0.30, 0.06, 0.45, 0.285]));
+    await page.waitForFunction(() => /내 사진/.test(document.getElementById('photoNow').textContent), null, { timeout: 150000 });
+    await page.waitForTimeout(1500);
+    const look = () => page.evaluate(() => {
+      const $ = id => document.getElementById(id), cv = $('cvAfter'), p = $('paneAfter'), g = cv.getContext('2d'), W = cv.width, H = cv.height;
+      const stage = d => d[0] === 6 && d[1] === 20 && d[2] === 12, px = (x, y) => g.getImageData(Math.min(W - 1, Math.max(0, Math.round(x))), Math.min(H - 1, Math.max(0, Math.round(y))), 1, 1).data;
+      const xs = [0.04, 0.2, 0.35, 0.5, 0.65, 0.8, 0.96].map(f => f * W);
+      let top = 0; while (top < H && xs.every(x => stage(px(x, top)))) top++;                 // 위쪽 바탕이 끝나는 줄
+      let bot = H - 1; while (bot > top && xs.every(x => stage(px(x, bot)))) bot--;           // 아래쪽 바탕이 시작하는 줄
+      let mixed = 0;                                                                           // 바탕이어야 할 줄에 사진 색이 섞여 있는가(늘인 줄무늬)
+      for (let y = 0; y < top - 2; y += 3) if (!xs.every(x => stage(px(x, y)))) mixed++;
+      for (let y = H - 1; y > bot + 2; y -= 3) if (!xs.every(x => stage(px(x, y)))) mixed++;
+      const eye = px(W / 2, top + (bot - top) * 0.5);
+      return { cv: [W, H], pane: [p.clientWidth, p.clientHeight], top: Math.round(top / H * 1000) / 1000, bot: Math.round(bot / H * 1000) / 1000, mixed, mid: Array.from(eye).slice(0, 3),
+        free: Math.round((p.clientHeight - $('hudBottom').offsetHeight) / p.clientHeight * 1000) / 1000, mode: $('viewer').getAttribute('data-mode'), fit: $('viewer').style.getPropertyValue('--fit-top') };
+    });
+    let k = await look();
+    ok('낮은 사진: 그림 칸은 화면과 같은 모양(화면을 가득 채운다)', Math.abs(k.cv[0] / k.cv[1] - k.pane[0] / k.pane[1]) < 0.01 && k.fit === '0px', k);
+    ok('낮은 사진: 사진 위나 아래로 남는 곳은 화면 바탕색(늘인 줄무늬 없음)', (k.top > 0.03 || k.bot < 0.97) && k.mixed === 0, k);
+    ok('낮은 사진: 사진은 단추들 위에 다 보이고 가운데에는 사진이 그려져 있다', k.bot <= (k.mode === 'blink' ? k.free : 1) + 0.01 && k.bot - k.top > 0.3 && !(k.mid[0] === 6 && k.mid[1] === 20 && k.mid[2] === 12), k);
+    const v = await view(page);
+    ok('낮은 사진: 결과 한 문장과 안경테 줄은 그대로', /^눈이 \d\.\d% 작아 보여요$/.test(v.line) && /^s\d#1\*/.test(v.rail), v.line + ' / ' + v.rail);
+    await page.screenshot({ path: 'out/nu_' + tag + '_short1.png' });
+    // 더보기를 열어도 줄무늬 없이, 눈이 위쪽 단추와 결과 문장 아래에 온다
+    await page.click('#hudMore'); await page.waitForTimeout(700);
+    k = await look();
+    ok('낮은 사진: 더보기를 열어도 남는 곳은 바탕색', k.mixed === 0 && Math.abs(k.cv[0] / k.cv[1] - k.pane[0] / k.pane[1]) < 0.01, k);
+    await page.screenshot({ path: 'out/nu_' + tag + '_short2.png' });
+    await page.click('#sheetClose'); await page.waitForTimeout(400);
+    await done(s, 'shortphoto');
+  },
+  /* 눈 위치 맞추기: 동그라미가 그림 위의 눈 자리에 놓이고 끌면 그만큼 따라온다. 더보기에서 들어가면 더보기는 닫힌다. 얼굴을 못 찾은 사진도 같다 */
+  async adjust() {
+    const s = await open([], noCam, sizeArg());
+    const page = s.page, tag = process.env.W ? process.env.W + 'x' + process.env.H : 'phone';
+    await bootOut(page); await page.waitForTimeout(500);
+    await upload(page);
+    await page.click('#hudMore'); await page.waitForTimeout(500);
+    await page.click('#btnAdjust'); await page.waitForTimeout(700);
+    let r = await rings(page);
+    ok('눈 위치 맞추기: 더보기에서 들어가면 더보기는 닫히고 맞추는 화면이 된다', !!r && r.mode === 'adjust' && r.sheet === null, ringsSay(r));
+    ok('눈 위치 맞추기: 동그라미 둘이 그림의 눈 자리에 둥글게 놓인다', ringsOk(r), ringsSay(r));
+    ok('눈 위치 맞추기: 동그라미는 안내 칸에 가리지 않는다', !!r && r.list.every(q => q.y + q.h / 2 < r.bar - 4), ringsSay(r));
+    await page.screenshot({ path: 'out/nu_' + tag + '_adjust1.png' });
+    if (r && r.list.length) {
+      const a = r.list[0];
+      await page.mouse.move(a.x, a.y); await page.mouse.down(); await page.mouse.move(a.x + 30, a.y + 20, { steps: 4 }); await page.mouse.up(); await page.waitForTimeout(200);
+      const r2 = await rings(page), b = r2.list[0];
+      ok('눈 위치 맞추기: 끌면 끈 만큼 따라온다', Math.abs(b.x - a.x - 30) <= 1.5 && Math.abs(b.y - a.y - 20) <= 1.5 && ringsOk(r2), { from: [a.x, a.y].map(Math.round), to: [b.x, b.y].map(Math.round) });
+    }
+    await page.click('#adjustCancel'); await page.waitForTimeout(500);
+    let m = await page.evaluate(() => ({ mode: document.getElementById('viewer').getAttribute('data-mode'), layer: document.getElementById('adjustLayer').hasAttribute('hidden'), line: document.getElementById('heroPillText').textContent }));
+    ok('눈 위치 맞추기: 취소하면 원래 화면', m.mode !== 'adjust' && m.layer && /^눈이 \d\.\d% 작아 보여요$/.test(m.line), m);
+    // 얼굴을 못 찾은 사진: 사진 전체를 보여 주고 바로 맞추는 화면이 된다
+    await page.setInputFiles('#fileInput', await makePng(page, null));
+    await page.waitForFunction(() => document.getElementById('viewer').getAttribute('data-mode') === 'adjust', null, { timeout: 150000 });
+    await page.waitForTimeout(700);
+    r = await rings(page);
+    const st = await page.evaluate(() => document.getElementById('photoStatus').textContent);
+    ok('얼굴을 못 찾은 사진: 맞추라는 안내가 나오고, 동그라미가 그림 위 제자리에 둥글게 놓인다', ringsOk(r) && /동그라미/.test(st), Object.assign({ st: st.slice(0, 60) }, ringsSay(r)));
+    ok('얼굴을 못 찾은 사진: 동그라미는 그림 안에 있다', !!r && r.list.every(q => q.x > r.pic[0] && q.x < r.pic[0] + r.pic[2] && q.y > r.pic[1] && q.y < r.pic[1] + r.pic[3]), ringsSay(r));
+    await page.screenshot({ path: 'out/nu_' + tag + '_adjust2.png' });
+    await done(s, 'adjust');
+  },
   async away() {
     const s = await open(FAKE);
     const page = s.page;
