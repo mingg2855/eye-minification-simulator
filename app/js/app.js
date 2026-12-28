@@ -1991,6 +1991,7 @@
     if (wear === 'sun' && $('hudRail').children.length) { railPics(); sunSync(); }
     schedule();
   };
+  if (typeof Custom !== 'undefined') Custom.onTex = function () { picMemo = { key: '', url: '' }; schedule(); };     // 관리자 칸에서 등록한 테도 같다
   function wantTone() { return SIMPLE || toneAsked; }                // 새 화면에서는 묻지 않고 늘 잰다
   function toneReset() { tone = null; recoSig = ''; clearTimeout(rankTimer); rankTimer = null; if (wantTone()) renderReco(); }
   function median(list) { var a = list.slice().sort(function (x, y) { return x - y; }); return a.length ? a[a.length >> 1] : 0; }
@@ -2491,12 +2492,14 @@
       var name = h('input', { type: 'text', maxlength: '40', autocomplete: 'off', 'data-k': 'name', value: info.name });
       var price = h('input', { type: 'text', inputmode: 'numeric', maxlength: '11', autocomplete: 'off', placeholder: '예: 270000', 'data-k': 'price', value: info.price ? String(info.price) : '' });
       var file = h('input', { type: 'file', accept: 'image/*', 'data-k': 'photo', hidden: '' });
-      list.appendChild(h('div', { class: 'admin-item', 'data-id': p.id }, [pic, h('div', { class: 'admin-fields' }, [
-        h('b', { text: p.short || p.kind }),
+      var kids = [
+        h('b', null, p.custom ? [p.short || p.kind, h('small', { class: 'admin-tag', text: '직접 등록' })] : [p.short || p.kind]),
         h('label', null, ['제품명', name]),
         h('label', null, ['가격(원)', price]),
         h('label', { class: 'btn admin-file' }, ['사진 바꾸기', file])
-      ])]));
+      ];
+      if (p.custom) kids.push(h('button', { type: 'button', class: 'btn admin-del', 'data-k': 'del' }, ['삭제']));      // 직접 등록한 테만 지울 수 있다
+      list.appendChild(h('div', { class: 'admin-item', 'data-id': p.id }, [pic, h('div', { class: 'admin-fields' }, kids)]));
     });
   }
   function adminPhoto(id, file, item) {            // 넣은 사진은 긴 변 720화소 JPEG 으로 줄여 저장한다
@@ -2521,7 +2524,7 @@
     var id = item.getAttribute('data-id'), p = goodsById(id), k = t.getAttribute('data-k'), o = shopInfo[id] || (shopInfo[id] = {});
     if (k === 'name') {
       var v = t.value.trim().slice(0, 40);
-      if (!v || v === p.brand + ' ' + p.model) delete o.name; else o.name = v;
+      if (!v || v === (p.brand ? p.brand + ' ' : '') + p.model) delete o.name; else o.name = v;
       t.value = infoOf(p).name;
       adminKeep();
     } else if (k === 'price') {
@@ -2544,6 +2547,7 @@
   function adminLock() {
     setHidden($('adminBody'), true); setHidden($('adminLock'), false);
     $('adminList').textContent = ''; $('adminMsg').textContent = ''; $('adminPw').value = '';
+    newClear();
   }
   function adminReset() {                          // 두 번 눌러야 지운다
     var b = $('adminReset');
@@ -2555,6 +2559,135 @@
     resetArmed = 0; b.textContent = '처음 값으로';
     shopInfo = {};
     adminBuild(); adminKeep();
+  }
+
+  /* ── 새 안경 등록(관리자 칸, 12/28) ────────────────────────────────────
+     정면 사진 한 장을 고르면 cutout.js 가 테 앞면만 오려 낸다(바탕이 밝은 한 가지 색인 사진만 된다). 얼굴색 바탕에 미리 보기와 잰 크기를 보여 주고,
+     등록을 누르면 custom.js 가 이 기기에 저장해서 고르는 줄에 넣는다. 사진은 이 기기 밖으로 나가지 않는다.
+     크기는 렌즈 가로(mm)를 넣으면 그 값에 맞추고, 비우면 테 전체 폭을 흔한 값(140 mm)으로 보고 어림한다. */
+  var NEW_SKIN = '#D9AE94', newJob = null;           // newJob: { img, url, built, kind, auto }. auto 는 알아서 지어 둔 이름(직접 고쳤는지 보려고)
+  var NEW_WHY = {
+    bg: '바탕이 한 가지 밝은 색이 아니에요. 흰 종이나 밝은 벽 앞에 놓고 찍은 사진으로 해 주세요.',
+    none: '사진에서 안경을 찾지 못했어요.',
+    small: '안경이 너무 작게 찍혔어요. 안경이 사진에 크게 나오게 찍어 주세요.',
+    lens: '렌즈 자리를 찾지 못했어요. 무늬 없는 밝은 바탕에서 정면으로 찍었는지 봐 주세요. 투명한 테와 무테는 아직 안 돼요.',
+    messy: '테를 깨끗하게 오려 내지 못했어요. 무늬 없는 밝은 바탕에 놓고 정면에서 다시 찍어 주세요.'
+  };
+  function newSay(text) { $('newSay').textContent = text; }
+  function newClear(keepSay) {
+    if (newJob && newJob.url) URL.revokeObjectURL(newJob.url);
+    newJob = null;
+    setHidden($('newForm'), true);
+    ['newShort', 'newName', 'newPrice', 'newLens'].forEach(function (id) { $(id).value = ''; });
+    $('newSize').textContent = '';
+    if (!keepSay) newSay('');
+  }
+  function newShortOf() {                              // 이름을 따로 적지 않으면 쓰는 이름: 색 + 종류
+    var c = Frames.COLORS[$('newColor').value] || Frames.COLORS.black, e = newJob.built.entry;
+    var tail = newJob.kind === 'sun' ? '선글라스' : (e.rim.type !== 'metal' ? '뿔테' : (c.name.indexOf('메탈') >= 0 ? '테' : '메탈'));      // '건메탈 메탈'이 되지 않게
+    return (c.name + ' ' + tail).slice(0, 12);
+  }
+  function newRaw() {                                  // 오려 낸 결과에 양식의 값을 얹은 것
+    var e = newJob.built.entry, o = {}, k;
+    for (k in e) o[k] = e[k];
+    o.wear = newJob.kind;
+    o.color = $('newColor').value;
+    o.short = $('newShort').value.trim() || newShortOf();
+    o.model = $('newName').value.trim() || o.short;
+    var d = $('newPrice').value.replace(/[^\d]/g, '').slice(0, 9);
+    o.price = d ? +d : null;
+    return o;
+  }
+  function newDraw() {                                 // 미리 보기: 얼굴색 바탕에, 얼굴 위에 그릴 때와 같은 방법으로
+    var p = newJob ? Custom.draft(newRaw()) : null;
+    if (!p) return;
+    p.id = 'c0';
+    var lens = p.wear === 'sun' ? Render.tintOf(p.lens.tint, p.lens.dens / 100, '') : null;
+    try { Render.drawThumb($('newPreview'), Custom.frameOf(p), p.color, { bg: NEW_SKIN, pad: 30, span: 0.8, mid: p.mid, shadow: true, tint: lens }); }
+    catch (e) { /* 미리 보기를 못 그려도 등록은 된다 */ }
+  }
+  function newShow() {
+    var b = newJob.built, e = b.entry, warn = [];
+    setHidden($('newForm'), false);
+    var size = '잰 크기: 렌즈 가로 ' + e.A + ' · 세로 ' + e.B + ' · 브리지 ' + e.DBL + ' mm';
+    size += e.est ? ' (테 전체 폭을 ' + Cutout.TOTAL + ' mm 로 보고 어림했어요. 렌즈 가로를 넣으면 그 값에 맞춰요.)' : ' (넣은 렌즈 가로에 맞췄어요.)';
+    if (b.warn.indexOf('tilt') >= 0) warn.push('좌우 모양이 조금 달라요. 비스듬히 찍혔으면 정면에서 다시 찍어 주세요.');
+    if (b.warn.indexOf('pale') >= 0) warn.push('테 색이 바탕과 비슷해서 가장자리가 덜 깨끗할 수 있어요.');
+    $('newSize').textContent = size + (warn.length ? ' ' + warn.join(' ') : '');
+    Array.prototype.forEach.call($('newKind').children, function (x) { x.setAttribute('aria-pressed', String(x.getAttribute('data-kind') === newJob.kind)); });
+    newDraw();
+  }
+  function newRun(first) {                             // 사진에서 테를 오려 낸다. 렌즈 가로를 고치면 그 값으로 다시
+    if (!newJob) return;
+    var typed = $('newLens').value.trim(), v = parseFloat(typed.replace(',', '.')), lensMm = v >= 30 && v <= 70 ? v : 0, built;
+    if (typed && !lensMm) { newSay('렌즈 가로는 30에서 70 사이의 숫자로 넣어 주세요.'); return; }
+    try { built = Cutout.build(newJob.img, { lensMm: lensMm }); } catch (e) { built = { ok: false, why: 'none' }; }
+    if (!built.ok) { newClear(true); newSay(NEW_WHY[built.why] || NEW_WHY.none); return; }
+    newJob.built = built;
+    if (first) {
+      newJob.kind = built.entry.tinted && SunGoods ? 'sun' : 'glasses';
+      $('newColor').value = built.entry.color;
+      newJob.auto = newShortOf(); $('newShort').value = newJob.auto;
+      newSay(newJob.kind === 'sun' ? '색이 있는 렌즈라 선글라스로 골라 두었어요. 아래에서 확인하고 등록을 눌러 주세요.' : '테를 오려 냈어요. 아래에서 확인하고 등록을 눌러 주세요.');
+    } else newSay('');
+    newShow();
+  }
+  function newPick(file) {
+    newClear();
+    if (typeof Cutout === 'undefined' || typeof Custom === 'undefined') { newSay('이 화면에서는 등록을 쓸 수 없어요.'); return; }
+    newSay('사진을 읽는 중…');
+    var url = URL.createObjectURL(file), im = new Image();
+    im.onload = function () { newJob = { img: im, url: url, built: null, kind: 'glasses', auto: '' }; newRun(true); };
+    im.onerror = function () { URL.revokeObjectURL(url); newSay('사진을 읽지 못했어요.'); };
+    im.src = url;
+  }
+  function newAuto() {                                 // 알아서 지어 둔 이름을 그대로 두었으면 색·종류를 바꿀 때 이름도 따라 바꾼다
+    if ($('newShort').value.trim() !== newJob.auto) return;
+    newJob.auto = newShortOf(); $('newShort').value = newJob.auto;
+  }
+  function newKind(kind) {
+    if (!newJob || !newJob.built || (kind !== 'sun' && kind !== 'glasses') || (kind === 'sun' && !SunGoods)) return;
+    var keep = $('newShort').value.trim() === newJob.auto;
+    newJob.kind = kind;
+    if (keep) { newJob.auto = newShortOf(); $('newShort').value = newJob.auto; }
+    newShow();
+  }
+  function newAdd() {
+    if (!newJob || !newJob.built) return;
+    var r = Custom.add(newRaw());
+    if (!r.id) { newSay(r.why === 'full' ? '등록한 안경이 ' + Custom.MAX + '개라 더 넣을 수 없어요. 몇 개 지우고 다시 해 주세요.' : '등록하지 못했어요. 다른 사진으로 해 주세요.'); return; }
+    var p = goodsById(r.id);
+    newClear();
+    wearPicked[p.wear] = true; autoPick = false;       // 방금 등록한 테를 씌워 둔다(추천 1위로 바꾸지 않는다)
+    if (wear !== p.wear) { wearPick[p.wear] = p.id; setWear(p.wear); }
+    else { buildRail(); pickFrame(p.id, p.color); recoRows = null; recoSig = ''; renderReco(); }
+    adminBuild();
+    newSay('등록했어요. 고르는 줄에 넣고 지금 씌워 두었어요.' + (r.saved ? '' : ' 이 기기에는 저장하지 못해서 창을 닫으면 사라져요.'));
+    if (shot) { shotFill(); shotRepaint(); }
+  }
+  function customRemove(id) {
+    var p = goodsById(id);
+    if (!p || !p.custom) return;
+    var w = p.wear, L = (w === 'sun' && SunGoods ? SunGoods : Goods).LIST, other = null, i;
+    for (i = 0; i < L.length; i++) if (L[i].id !== id) { other = L[i]; break; }
+    if (state.frameId === id && other) pickFrame(other.id, other.color);        // 쓰고 있던 테면 먼저 다른 테로 바꾼다
+    if (wearPick[w] === id) delete wearPick[w];
+    var r = Custom.remove(id);
+    delete shopInfo[id]; keepInfo();
+    if (wear === w) { buildRail(); recoRows = null; recoSig = ''; renderReco(); }
+    adminBuild();
+    adminSay('지웠어요.' + (r.saved ? '' : ' 이 기기에는 저장하지 못했어요.'));
+    if (shot) { shotFill(); shotRepaint(); }
+  }
+  function adminClick(e) {                             // 삭제는 두 번 눌러야 지운다
+    var b = e.target.closest ? e.target.closest('button[data-k="del"]') : null, item = b ? b.closest('.admin-item') : null;
+    if (!item) return;
+    if (b.getAttribute('data-armed') !== '1') {
+      b.setAttribute('data-armed', '1'); b.textContent = '한 번 더 누르면 지워요';
+      setTimeout(function () { b.removeAttribute('data-armed'); b.textContent = '삭제'; }, 4000);
+      return;
+    }
+    customRemove(item.getAttribute('data-id'));
   }
 
   /* ── 새 화면의 단추 ─────────────────────────────────────────────────── */
@@ -2626,6 +2759,14 @@
     tap('adminOff', adminLock);
     tap('adminReset', adminReset);
     $('adminList').addEventListener('change', adminChange);
+    $('adminList').addEventListener('click', adminClick);
+    Object.keys(Frames.COLORS).forEach(function (k) { $('newColor').appendChild(h('option', { value: k, text: Frames.COLORS[k].name })); });
+    $('newFile').addEventListener('change', function (e) { var f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) newPick(f); });
+    $('newKind').addEventListener('click', function (e) { var b = e.target.closest('button'); if (b) newKind(b.getAttribute('data-kind')); });
+    $('newColor').addEventListener('change', function () { if (newJob && newJob.built) { newAuto(); newDraw(); } });
+    $('newLens').addEventListener('change', function () { newRun(false); });
+    tap('newAdd', newAdd);
+    tap('newCancel', function () { newClear(); });
     if (window.ResizeObserver) { var ro = new ResizeObserver(hudMeasure); ro.observe($('hudBottom')); ro.observe($('hudSlide').parentNode); }
     window.addEventListener('resize', hudMeasure);
     hudMeasure();

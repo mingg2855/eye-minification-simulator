@@ -389,7 +389,8 @@
         </div>
       </details>
 
-      <!-- 관리자: 안경테마다 사진·제품명·가격을 넣는다(이 기기에 저장). 넣은 정보는 찍은 뒤 화면에 보인다 -->
+      <!-- 관리자: 안경테마다 사진·제품명·가격을 넣는다(이 기기에 저장). 넣은 정보는 찍은 뒤 화면에 보인다.
+           새 안경 등록: 정면 사진에서 테만 오려 내 고르는 줄에 넣는다(js/cutout.js, js/custom.js) -->
       <details class="card more admin" id="adminCard">
         <summary>관리자</summary>
         <div class="admin-lock" id="adminLock">
@@ -404,6 +405,29 @@
         </div>
         <div id="adminBody" hidden>
           <p class="fine">안경테마다 사진·제품명·가격을 넣으면 고르는 줄과 찍은 뒤 화면에 보여요. 이 기기에만 저장되고, 얼굴에 씌우는 안경 그림은 바뀌지 않아요.</p>
+          <div class="admin-new" id="adminNew">
+            <b>새 안경 등록</b>
+            <p class="fine">밝은 한 가지 색 바탕에 놓고 정면에서 찍은 사진을 고르면, 테만 오려 내서 고르는 줄에 넣어요. 투명한 테와 무테는 아직 안 돼요.</p>
+            <label class="btn admin-file">정면 사진 고르기<input type="file" id="newFile" accept="image/*" hidden></label>
+            <p class="fine admin-say" id="newSay" role="status"></p>
+            <div class="admin-new-form" id="newForm" hidden>
+              <canvas class="admin-new-pic" id="newPreview" width="380" height="230" role="img" aria-label="오려 낸 테를 미리 본 그림"></canvas>
+              <p class="fine" id="newSize"></p>
+              <div class="seg" id="newKind" role="group" aria-label="종류">
+                <button type="button" data-kind="glasses" aria-pressed="true">안경</button>
+                <button type="button" data-kind="sun" aria-pressed="false">선글라스</button>
+              </div>
+              <label>간단한 이름(고르는 줄에 보여요)<input type="text" id="newShort" maxlength="12" autocomplete="off"></label>
+              <label>제품명<input type="text" id="newName" maxlength="40" autocomplete="off"></label>
+              <label>가격(원)<input type="text" id="newPrice" inputmode="numeric" maxlength="11" autocomplete="off" placeholder="예: 270000"></label>
+              <label>렌즈 가로(mm, 테 안쪽에 적힌 값)<input type="text" id="newLens" inputmode="decimal" maxlength="5" autocomplete="off" placeholder="예: 50 (비우면 어림해요)"></label>
+              <label>테 색(어울리는 순서에 써요)<select id="newColor"></select></label>
+              <div class="row">
+                <button type="button" class="btn btn-primary" id="newAdd">등록</button>
+                <button type="button" class="btn" id="newCancel">취소</button>
+              </div>
+            </div>
+          </div>
           <div class="admin-list" id="adminList"></div>
           <p class="fine admin-say" id="adminSay" role="status"></p>
           <div class="row">
@@ -621,6 +645,7 @@
 <script src="js/catalog.js"></script>
 <script src="js/shop.js"></script>
   <script src="js/sun.js"></script>
+<script src="js/custom.js"></script>
 <script src="js/face-detect.js"></script>
 <script src="js/sample-face.js"></script>
 <script src="js/render.js"></script>
@@ -631,6 +656,7 @@
 <script src="js/personal-color.js"></script>
 <script src="js/skin.js"></script>
 <script src="js/charts.js"></script>
+<script src="js/cutout.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>
