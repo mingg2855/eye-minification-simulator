@@ -945,6 +945,7 @@ html[data-shot="1"] .live-chip, html[data-shot="1"] .busy-chip { display: none; 
 .shot-info { display: grid; gap: 2px; min-width: 0; }
 .shot-info b { font-size: 16.5px; font-weight: 800; line-height: 1.3; overflow-wrap: anywhere; }
 .shot-info span { font-size: 12.5px; font-weight: 600; line-height: 1.4; color: #3F5247; }
+.shot-info .nb { white-space: nowrap; }
 .shot-info strong { margin-top: 1px; font-family: var(--font-display); font-size: 21px; font-weight: 700; line-height: 1.2; color: #003118; font-variant-numeric: tabular-nums; }
 .shot-info strong:empty { display: none; }
 .shot-line { display: grid; gap: 1px; font-size: 13.5px; line-height: 1.4; color: #0C1F14; }
@@ -1063,3 +1064,11 @@ html:not([data-ui="simple"]) #sunCard { display: none; }
 .hud-bottom[data-fresh="1"] .rail-btn em { animation: rank-pop 0.55s ease-out both; }
 .hud-bottom[data-fresh="1"] #hudTone .tone-go { animation: tone-in 0.45s ease-out both; }
 @media (prefers-reduced-motion: reduce) { .hud-bottom[data-fresh="1"] .rail-btn em, .hud-bottom[data-fresh="1"] #hudTone .tone-go { animation: none; } }
+
+/* 사용 방법(더보기 맨 위, 접혀 있음) */
+html:not([data-ui="simple"]) #guideCard { display: none; }
+.guide-list { margin: 12px 0 0; padding: 0; list-style: none; counter-reset: guide; display: grid; gap: 12px; }
+.guide-list li { counter-increment: guide; position: relative; padding-left: 34px; font-size: 13.5px; line-height: 1.55; color: var(--ink-2); }
+.guide-list li::before { content: counter(guide); position: absolute; left: 0; top: 1px; width: 24px; height: 24px; border-radius: 50%; background: var(--ink); color: var(--paper); font-size: 13px; font-weight: 800; display: grid; place-items: center; }
+.guide-list b { display: block; color: var(--ink); font-size: 14.5px; }
+.guide-shop { margin-top: 12px; }
