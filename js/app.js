@@ -1494,6 +1494,25 @@
     ctx.fillText(foot, M, by + 94);
     return cv;
   }
+  /* 새 화면에서 저장하는 사진(12/28): 안경을 쓴 얼굴만 담는다. 그전에는 쓰기 전·후 사진과 숫자, 제품 글이 들어간 결과 카드(buildShareCanvas)였다.
+     찍은 뒤 화면처럼 얼굴 둘레만(가로는 귀와 안경다리까지, 세로는 머리카락 위부터 턱 아래까지, 4:5) 담는다.
+     원본 화소 그대로 담고, 너무 작으면 가로 720화소까지만 늘린다. 글자나 스티커는 넣지 않는다. */
+  function photoCrop() {
+    var g = photo.geom, W = photo.canvas.width, H = photo.canvas.height;
+    var faceW = Math.hypot(g.faceR.x - g.faceL.x, g.faceR.y - g.faceL.y);
+    if (!(faceW > g.pdPx * 1.4)) faceW = g.pdPx * 2.2;
+    var w = Math.min(W, faceW * 1.5, H * 0.8), hh = w / 0.8;
+    return { x: clamp(g.mid.x - w / 2, 0, W - w), y: clamp(g.mid.y - hh * 0.53, 0, H - hh), w: w, h: hh };
+  }
+  function buildPhotoCanvas() {
+    var crop = photoCrop(), w = Math.round(clamp(crop.w, 720, 1600)), hh = Math.round(w * crop.h / crop.w);
+    var cv = document.createElement('canvas');
+    cv.width = w; cv.height = hh;
+    var ctx = cv.getContext('2d');
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(afterCanvas, crop.x, crop.y, crop.w, crop.h, 0, 0, w, hh);
+    return cv;
+  }
   function canvasBlob(cv) {
     var b64 = cv.toDataURL('image/png').split(',')[1], bin = window.atob(b64), n = bin.length, u8 = new Uint8Array(n);
     for (var i = 0; i < n; i++) u8[i] = bin.charCodeAt(i);
@@ -1527,11 +1546,12 @@
       saveNoteTimer = setTimeout(function () { note.textContent = ''; note2.textContent = ''; }, 4000);
     }
     try {
-      var blob = canvasBlob(buildShareCanvas());
-      Promise.resolve(saver(blob, 'eye-size-preview.png')).then(function () { say('결과 카드를 저장했어요.'); }, function (err) {
-        say(err && err.code === 'declined' ? '저장을 취소했어요.' : '결과 카드를 저장하지 못했어요.');
+      var what = SIMPLE ? '사진' : '결과 카드';            // 새 화면: 안경 쓴 얼굴 사진만. 예전 화면: 결과 카드
+      var blob = canvasBlob(SIMPLE ? buildPhotoCanvas() : buildShareCanvas());
+      Promise.resolve(saver(blob, 'eye-size-preview.png')).then(function () { say(what + (SIMPLE ? '을' : '를') + ' 저장했어요.'); }, function (err) {
+        say(err && err.code === 'declined' ? '저장을 취소했어요.' : what + (SIMPLE ? '을' : '를') + ' 저장하지 못했어요.');
       });
-    } catch (e) { say('결과 카드를 만들지 못했어요.'); }
+    } catch (e) { say(what + (SIMPLE ? '을' : '를') + ' 만들지 못했어요.'); }
   }
 
   /* ── 실제 안경과 비교 ──────────────────────────────────────────────── */
@@ -2449,6 +2469,7 @@
       schedule();
     });
     on('btnSave', 'click', saveImage);
+    if (SIMPLE) { $('btnSave').setAttribute('aria-label', '사진 저장'); $('btnSave').title = '사진 저장'; }   // 새 화면은 결과 카드가 아니라 안경 쓴 얼굴 사진을 저장한다
 
     if (window.ResizeObserver) {
       var ro = new ResizeObserver(function () {
@@ -2479,13 +2500,14 @@
    * 허용 창에서 오래 머무는 등 늦어지면 9초에 걷고 그다음은 gate 화면이 이어받는다(그 안에 카메라가 켜졌으면 6초 더 기다린다).
    * 걷는 시점은 들어온 지 1.8초 뒤부터. */
   var bootOver = false, bootCap = null;
+  var BOOT_MIN = 5000;                            // 로딩 화면(ICU 첫 화면)은 준비가 일찍 끝나도 적어도 이만큼은 보여 준다(12/28: 1.8초에서 5초로. ICU 화면이 더 오래 보이게)
   function bootDone() {
     if (bootOver) return;
     bootOver = true;
     clearTimeout(bootCap);
     var el = $('boot'); if (!el) return;
     var t0 = (window.performance && performance.timing && performance.timing.navigationStart) || Date.now();
-    setTimeout(function () { el.classList.add('out'); el.setAttribute('aria-hidden', 'true'); }, Math.max(0, 1800 - (Date.now() - t0)));
+    setTimeout(function () { el.classList.add('out'); el.setAttribute('aria-hidden', 'true'); }, Math.max(0, BOOT_MIN - (Date.now() - t0)));
   }
   function bootNote(text) { var n = $('bootNote'); if (n && !bootOver) n.textContent = text; }
   /* 카메라도 사진도 없을 때(카메라를 켜는 중, 거절됨, 카메라가 없는 곳, 직접 끔) 화면을 덮는 안내. 까닭과 '카메라 켜기', '사진으로 해 보기'만 있다 */
