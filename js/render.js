@@ -2,7 +2,8 @@
  *
  * 1) 렌즈 안쪽 화면을 눈동자(광학 중심) 기준으로 배율 행렬만큼 줄인다(픽셀 단위 재표본).
  *    깊이 반영을 켜면 눈꼬리·관자놀이처럼 각막보다 깊은 곳을 그만큼 더 줄인다.
- * 2) 그 위에 안경테를 mm 치수 그대로 그린다(렌즈 가장자리 두께 띠 포함. 렌즈 반사·코팅·색은 그리지 않는다).
+ * 2) 그 위에 안경테를 mm 치수 그대로 그린다(렌즈 가장자리 두께 띠 포함. 렌즈 반사·코팅은 그리지 않는다).
+ *    선글라스 렌즈를 골랐을 때만 렌즈 안쪽에 색을 입힌다.
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory(require('./frames.js'), require('./face-detect.js'));
@@ -154,6 +155,36 @@
     ctx.putImageData(out, x0 + ox, y0 + oy);
   }
 
+  /* ── 선글라스 렌즈 색 ────────────────────────────────────────────────
+   * 색 렌즈는 빛을 색마다 다른 비율로 줄인다. 염료가 진할수록 지수로 줄어든다고 보고(빨강·초록·파랑이 줄어드는 정도의 비 a),
+   * 밝기(0.2126·빨강 + 0.7152·초록 + 0.0722·파랑)가 1 − 농도 가 되게 진하기 k 를 맞춘다. 그래서 연한 농도에서는 색이 옅고 진한 농도에서는 짙다.
+   * 화면 값에 그대로 곱하는 단순한 표현이다. 편광, 거울 코팅, 렌즈 겉면에 비치는 둘레 모습은 넣지 않았다. a 값은 흔한 렌즈 색을 보고 정한 값이다. */
+  var TINTS = {
+    smoke: { name: '스모크', a: [1.02, 1.00, 0.95] },
+    brown: { name: '브라운', a: [0.75, 1.00, 1.45] },
+    green: { name: '그린', a: [1.12, 0.94, 1.15] },
+    blue: { name: '블루', a: [1.30, 1.00, 0.66] }
+  };
+  /* 미러 렌즈의 겉면 반사: 렌즈 위에서 아래로 가는 색 띠(자리 0~1, 색). 비치는 둘레를 계산한 것이 아니라 그런 렌즈가 흔히 띠는 색을 얹은 것이다 */
+  var MIRRORS = {
+    blue: [[0, 'rgba(170,214,255,0.50)'], [0.32, 'rgba(52,120,235,0.46)'], [0.72, 'rgba(58,72,200,0.40)'], [1, 'rgba(150,84,170,0.42)']],
+    silver: [[0, 'rgba(236,241,246,0.44)'], [0.42, 'rgba(160,174,190,0.24)'], [1, 'rgba(96,108,124,0.10)']]
+  };
+  function tintOf(key, dens, mirror) {
+    var t = TINTS[key];
+    if (!t) return null;
+    var d = clamp(+dens || 0, 0, 0.95), lo = 0, hi = 12, i, m;
+    function at(k) { return [Math.exp(-k * t.a[0]), Math.exp(-k * t.a[1]), Math.exp(-k * t.a[2])]; }
+    for (i = 0; i < 40; i++) {
+      m = at((lo + hi) / 2);
+      if (0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2] > 1 - d) lo = (lo + hi) / 2; else hi = (lo + hi) / 2;
+    }
+    m = at((lo + hi) / 2);
+    var mir = mirror && MIRRORS[mirror] ? mirror : '';
+    return { key: key, name: t.name + (mir ? ' 미러' : ''), dens: d, mul: m, css: 'rgb(' + m.map(function (v) { return Math.round(v * 255); }).join(',') + ')',
+             mirror: mir, stops: mir ? MIRRORS[mir] : null };
+  }
+
   /* ── 안경테 그리기 (좌표 단위 mm) ────────────────────────────────── */
   function rgba(hex, a) {
     if (hex.charAt(0) !== '#') return hex;
@@ -164,6 +195,26 @@
     ctx.beginPath();
     for (var i = 0; i < pts.length; i++) { if (i) ctx.lineTo(ox + pts[i][0], oy + pts[i][1]); else ctx.moveTo(ox + pts[i][0], oy + pts[i][1]); }
     ctx.closePath();
+  }
+
+  function sub(ctx, pts, ox, oy) {             // trace 와 같지만 길을 새로 시작하지 않는다(구멍 뚫린 모양을 한 번에 칠할 때)
+    for (var i = 0; i < pts.length; i++) { if (i) ctx.lineTo(ox + pts[i][0], oy + pts[i][1]); else ctx.moveTo(ox + pts[i][0], oy + pts[i][1]); }
+    ctx.closePath();
+  }
+  /* 뿔테 앞면의 윤곽: 렌즈 테두리를 바깥으로 민다. rim.prof 가 있으면 귀 쪽·코 쪽·위·아래를 그만큼 더 두껍게(mm).
+     f 는 그 두께의 몇 배 자리인지(1 = 바깥 가장자리) */
+  function rimRing(out, side, rim, f) {
+    var n = out.length, pf = rim.prof || {}, res = [], area = 0, i;
+    for (i = 0; i < n; i++) { var p = out[i], q = out[(i + 1) % n]; area += p[0] * q[1] - q[0] * p[1]; }
+    var dir = area > 0 ? 1 : -1;
+    for (i = 0; i < n; i++) {
+      var a = out[(i - 1 + n) % n], c = out[(i + 1) % n], tx = c[0] - a[0], ty = c[1] - a[1], len = Math.hypot(tx, ty) || 1;
+      var nx = dir * ty / len, ny = -dir * tx / len;
+      var ear = Math.max(0, side * nx), nose = Math.max(0, -side * nx), top = Math.max(0, -ny), bot = Math.max(0, ny);
+      var w = rim.w + (pf.ear || 0) * ear * ear + (pf.nose || 0) * nose * nose + (pf.top || 0) * top * top + (pf.bot || 0) * bot * bot;
+      res.push([out[i][0] + nx * w * f, out[i][1] + ny * w * f]);
+    }
+    return res;
   }
 
   var tortoiseTile = null;
@@ -209,13 +260,15 @@
   }
 
   /* 안경 전체를 그린다.
-   *   o = { temples: {L:{x,y}, R:{x,y}} (px) | null, shadow, edgeBand, fx: {L: {et: [mm...]}, R: {...}} } */
+   *   o = { temples: {L:{x,y}, R:{x,y}} (px) | null, shadow, edgeBand, fx: {L: {et: [mm...]}, R: {...}}, tint: tintOf() 결과 | null } */
   function drawGlasses(ctx, lay, colorKey, o) {
     o = o || {};
     var frame = lay.frame, rim = frame.rim, col = Frames.COLORS[colorKey] || Frames.COLORS[frame.colors[0]];
     var metalCol = Frames.COLORS[frame.metal || (col.kind === 'metal' ? colorKey : 'silver')] || Frames.COLORS.silver;
     var A = lay.A, B = lay.B, cy = lay.cy, s = lay.s, Lz = lay.lenses.L, Rz = lay.lenses.R;
     var acetate = rim.type === 'acetate', brow = rim.type === 'brow', none = rim.type === 'none';
+    var prof = acetate && rim.prof ? rim.prof : null;      // 자리마다 두께가 다른 뿔테 앞면(선글라스)
+    var bare = none || (brow && !rim.w);                   // 렌즈 가장자리가 드러나는 테(무테, 윗테만 있는 고글형)
     var frontCol = (acetate || brow) ? col : (col.kind === 'metal' ? col : metalCol);
     var yTop = cy - B / 2 - 4, yBot = cy + B / 2 + 4;
     /* 매장 안경테는 사진에서 오려 낸 앞면 그림(shop.js 의 tex)을 그대로 올린다. 그림이 아직 풀리지 않았으면 아래의 선 그림이 나온다. */
@@ -237,11 +290,11 @@
       ['L', 'R'].forEach(function (key) {
         var lz = lay.lenses[key], side = lz.side, t = o.temples[key];
         if (!t) return;
-        var st = { x: lz.cx + lz.end[0] + side * 2.6, y: cy + lz.end[1] };
+        var st = { x: lz.cx + lz.end[0] + side * (prof ? Math.max(2.6, rim.w + (prof.ear || 0) - 2.2) : 2.6), y: cy + lz.end[1] };
         if (tex) st = { x: side * (tex.end[0] - 1.6) * tk, y: cy + tex.end[1] * tk };      // 그림 속 엔드피스 끝의 조금 안쪽에서 나온다
         var en = lay.toMm(t.x, t.y);
         if (side * en.x < side * st.x + 1.2) return;
-        var ey = st.y + (en.y - st.y) * 0.55, h1 = tex ? tex.templeH * tk : ((acetate || brow) ? 3.2 : 1.5), h2 = h1 * 0.55, ex = en.x + side * 1.5;
+        var ey = st.y + (en.y - st.y) * 0.55, h1 = tex ? tex.templeH * tk : (frame.templeH || ((acetate || brow) ? 3.2 : 1.5)), h2 = h1 * 0.55, ex = en.x + side * 1.5;
         ctx.beginPath();
         ctx.moveTo(st.x, st.y - h1 / 2); ctx.lineTo(ex, ey - h2 / 2); ctx.lineTo(ex, ey + h2 / 2); ctx.lineTo(st.x, st.y + h1 / 2); ctx.closePath();
         ctx.fillStyle = tex ? 'rgb(' + tex.temple.join(',') + ')' : base(); ctx.fill();
@@ -251,7 +304,7 @@
       });
     }
 
-    /* 2. 렌즈 효과: 가장자리 두께 띠(반사·코팅·색은 12/22 결정으로 그리지 않는다) */
+    /* 2. 렌즈 효과: 선글라스 렌즈 색(골랐을 때만), 가장자리 두께 띠(맑은 렌즈의 반사·코팅·색은 12/22 결정으로 그리지 않는다) */
     ['L', 'R'].forEach(function (key) {
       var lz = lay.lenses[key], out = lz.outlineMm, n = out.length, i;
       ctx.save();
@@ -281,12 +334,42 @@
         ctx.lineCap = 'round';
       }
       ctx.restore();
-      ctx.strokeStyle = none ? 'rgba(255,255,255,0.62)' : 'rgba(255,255,255,0.16)';
-      ctx.lineWidth = none ? 0.34 : 0.2;
-      trace(ctx, out, lz.cx, cy); ctx.stroke();
-      if (none) {
-        ctx.strokeStyle = 'rgba(30,40,48,0.22)'; ctx.lineWidth = 0.16;
-        trace(ctx, Frames.offsetPoly(out, 0.25), lz.cx, cy); ctx.stroke();
+      var tint = o.tint;
+      if (tint) {
+        /* 렌즈 안쪽 화면(이미 줄여 그린 눈과 두께 띠)에 색을 곱한다. 미러 렌즈는 그 위에 겉면 반사 색을 얹는다.
+           끝으로 왼쪽 위에서 드는 빛과 아래 가장자리의 옅은 빛을 얹어, 납작한 색 판처럼 보이지 않게 한다 */
+        var x0 = lz.cx - A, y0 = cy - B, ww = A * 2, hh = B * 2;
+        ctx.save();
+        trace(ctx, Frames.offsetPoly(out, bare ? 0 : 0.3), lz.cx, cy); ctx.clip();          // 테 안쪽 가장자리와 사이가 뜨지 않게 조금 넉넉히
+        ctx.globalCompositeOperation = 'multiply'; ctx.fillStyle = tint.css;
+        ctx.fillRect(x0, y0, ww, hh);
+        ctx.globalCompositeOperation = 'source-over';
+        if (tint.stops) {
+          var mg = ctx.createLinearGradient(0, cy - B / 2, 0, cy + B / 2);
+          tint.stops.forEach(function (st) { mg.addColorStop(st[0], st[1]); });
+          ctx.fillStyle = mg; ctx.fillRect(x0, y0, ww, hh);
+        }
+        var sheen = ctx.createLinearGradient(lz.cx - A * 0.5, cy - B * 0.62, lz.cx + A * 0.12, cy + B * 0.2);
+        sheen.addColorStop(0, 'rgba(255,255,255,' + (0.05 + 0.13 * tint.dens).toFixed(3) + ')'); sheen.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = sheen; ctx.fillRect(x0, y0, ww, hh);
+        var low = ctx.createLinearGradient(0, cy + B * 0.18, 0, cy + B * 0.5);
+        low.addColorStop(0, 'rgba(255,255,255,0)'); low.addColorStop(1, 'rgba(255,255,255,' + (0.07 * tint.dens).toFixed(3) + ')');
+        ctx.fillStyle = low; ctx.fillRect(x0, y0, ww, hh);
+        ctx.restore();
+      }
+      if (bare && tint) {                    // 색 렌즈의 드러난 가장자리: 어두운 선 하나와 안쪽의 옅은 빛
+        ctx.strokeStyle = 'rgba(22,28,32,' + (0.30 + 0.45 * tint.dens).toFixed(3) + ')'; ctx.lineWidth = 0.34;
+        trace(ctx, out, lz.cx, cy); ctx.stroke();
+        ctx.strokeStyle = 'rgba(255,255,255,0.22)'; ctx.lineWidth = 0.16;
+        trace(ctx, Frames.offsetPoly(out, -0.34), lz.cx, cy); ctx.stroke();
+      } else {
+        ctx.strokeStyle = bare ? 'rgba(255,255,255,0.62)' : 'rgba(255,255,255,0.16)';
+        ctx.lineWidth = bare ? 0.34 : 0.2;
+        trace(ctx, out, lz.cx, cy); ctx.stroke();
+        if (bare) {
+          ctx.strokeStyle = 'rgba(30,40,48,0.22)'; ctx.lineWidth = 0.16;
+          trace(ctx, Frames.offsetPoly(out, 0.25), lz.cx, cy); ctx.stroke();
+        }
       }
     });
 
@@ -337,9 +420,31 @@
       shadowOn();
       ctx.strokeStyle = metalStyle; ctx.lineWidth = none ? 1.1 : 1.3;
       ctx.beginPath(); ctx.moveTo(-xm - 0.4, cy + yM); ctx.quadraticCurveTo(0, cy + yM - 2.4, xm + 0.4, cy + yM); ctx.stroke();
+      if (frame.bar) {                                 // 투브릿지: 두 렌즈의 윗변을 잇는 곧은 막대
+        var xb = Rz.cx - A * 0.14, yb = cy - B / 2 - rim.w * 0.15;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(-xb, yb + 0.45); ctx.quadraticCurveTo(0, yb - 0.9, xb, yb + 0.45); ctx.stroke();
+      }
       shadowOff();
+    } else if (frame.bridge === 'solid' && prof) {
+      /* 통 브리지(두꺼운 뿔테·고글형): 두 앞면의 윗선을 그대로 잇고, 코 위는 둥글게 판다. 렌즈 구멍은 비워 둔다 */
+      var yTT = cy - B / 2 - rim.w - (prof.top || 0), xs = Rz.cx - A * 0.1, o2 = -rim.w * 0.3;
+      var apex = yTT + (frame.bridgeH || 14), cA = cy + yL + (apex - (cy + yL)) / 0.75;
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(-xs, yTT + 0.25); ctx.quadraticCurveTo(0, yTT - 0.35, xs, yTT + 0.25);
+      ctx.lineTo(xs, cy + yL); ctx.lineTo(xl + o2, cy + yL);
+      ctx.bezierCurveTo(xl * 0.6, cA, -xl * 0.6, cA, -xl - o2, cy + yL);
+      ctx.lineTo(-xs, cy + yL); ctx.closePath(); ctx.clip();
+      ctx.beginPath(); ctx.rect(-2 * A - lay.DBL, cy - 2 * B, 4 * A + 2 * lay.DBL, 4 * B);
+      sub(ctx, Frames.offsetPoly(Lz.outlineMm, -0.5), Lz.cx, cy); sub(ctx, Frames.offsetPoly(Rz.outlineMm, -0.5), Rz.cx, cy);
+      ctx.fillStyle = base(); ctx.fill('evenodd');
+      ctx.restore();
+      ctx.strokeStyle = rgba(frontCol.hi, 0.5); ctx.lineWidth = 0.7;
+      ctx.beginPath(); ctx.moveTo(-xs, yTT + 1.25); ctx.quadraticCurveTo(0, yTT + 0.65, xs, yTT + 1.25); ctx.stroke();
     } else {
-      var ov = -rim.w * 0.3, th = rim.w * 1.25;        // 브리지 양 끝은 림 띠 안에서 끝나야 렌즈 안으로 삐져나오지 않는다
+      var bw = frame.bridgeW || (brow ? rim.browW * 0.82 : rim.w);
+      var ov = -bw * 0.3, th = bw * 1.25;              // 브리지 양 끝은 림 띠 안에서 끝나야 렌즈 안으로 삐져나오지 않는다
       shadowOn();
       ctx.beginPath();
       ctx.moveTo(-xu - ov, cy + yU);
@@ -354,9 +459,9 @@
       ctx.closePath();
       ctx.fillStyle = base(); ctx.fill();
       shadowOff();
-      ctx.strokeStyle = rgba(frontCol.hi, 0.45); ctx.lineWidth = rim.w * 0.22;
+      ctx.strokeStyle = rgba(frontCol.hi, 0.45); ctx.lineWidth = bw * 0.22;
       if (frontCol.kind === 'clear') ctx.strokeStyle = 'rgba(255,255,255,0.55)';
-      ctx.beginPath(); ctx.moveTo(-xu, cy + yU + rim.w * 0.3); ctx.quadraticCurveTo(0, cy + yU - 1.0 + rim.w * 0.3, xu, cy + yU + rim.w * 0.3); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(-xu, cy + yU + bw * 0.3); ctx.quadraticCurveTo(0, cy + yU - 1.0 + bw * 0.3, xu, cy + yU + bw * 0.3); ctx.stroke();
     }
 
     /* 림(렌즈 테두리)과 엔드피스 */
@@ -364,7 +469,9 @@
       var lz = lay.lenses[key], out = lz.outlineMm, side = lz.side;
       var ex = lz.cx + lz.end[0], ey = cy + lz.end[1];
 
-      if (acetate || brow) {                                   // 엔드피스(뿔테)
+      if (prof) {
+        /* 앞면의 귀 쪽이 넓게 퍼져 엔드피스를 겸한다 */
+      } else if (acetate || brow) {                            // 엔드피스(뿔테)
         shadowOn();
         ctx.fillStyle = base();
         ctx.beginPath();
@@ -384,11 +491,13 @@
         return;
       }
 
-      if (brow) {                                              // 하금테: 아래 금속 + 위 뿔테
-        shadowOn();
-        ctx.strokeStyle = metalStyle; ctx.lineWidth = rim.w;
-        trace(ctx, Frames.offsetPoly(out, rim.w / 2 - 0.4), lz.cx, cy); ctx.stroke();
-        shadowOff();
+      if (brow) {                                              // 하금테: 아래 금속 + 위 뿔테. 고글형은 아래 금속이 없다
+        if (rim.w) {
+          shadowOn();
+          ctx.strokeStyle = metalStyle; ctx.lineWidth = rim.w;
+          trace(ctx, Frames.offsetPoly(out, rim.w / 2 - 0.4), lz.cx, cy); ctx.stroke();
+          shadowOff();
+        }
         ctx.save();
         ctx.beginPath(); ctx.rect(lz.cx - A, cy - B, A * 2, B * 0.90); ctx.clip();
         shadowOn();
@@ -400,6 +509,22 @@
         ctx.strokeStyle = bg; ctx.lineWidth = rim.browW * 0.26;
         trace(ctx, Frames.offsetPoly(out, rim.browW * 0.72 - 0.6), lz.cx, cy); ctx.stroke();
         ctx.restore();
+      } else if (prof) {
+        var outer = rimRing(out, side, rim, 1);
+        shadowOn();
+        ctx.fillStyle = base();
+        ctx.beginPath(); sub(ctx, outer, lz.cx, cy); sub(ctx, Frames.offsetPoly(out, -0.5), lz.cx, cy);
+        ctx.fill('evenodd');
+        shadowOff();
+        var pg = ctx.createLinearGradient(0, cy - B / 2 - rim.w - (prof.top || 0), 0, cy + B * 0.1);      // 윗면에 지는 빛
+        pg.addColorStop(0, rgba(frontCol.hi, 0.70)); pg.addColorStop(1, rgba(frontCol.hi, 0));
+        ctx.strokeStyle = pg; ctx.lineWidth = rim.w * 0.2;
+        trace(ctx, rimRing(out, side, rim, 0.74), lz.cx, cy); ctx.stroke();
+        ctx.strokeStyle = rgba(frontCol.hi, 0.16); ctx.lineWidth = rim.w * 0.5;                            // 앞면 가운데의 넓고 옅은 빛(둥근 단면)
+        trace(ctx, rimRing(out, side, rim, 0.5), lz.cx, cy); ctx.stroke();
+        ctx.strokeStyle = rgba(frontCol.lo, 0.55); ctx.lineWidth = 0.2;
+        trace(ctx, Frames.offsetPoly(out, -0.42), lz.cx, cy); ctx.stroke();
+        trace(ctx, rimRing(out, side, rim, 0.985), lz.cx, cy); ctx.stroke();
       } else if (acetate) {
         var w = rim.w;
         shadowOn();
@@ -423,7 +548,7 @@
         trace(ctx, Frames.offsetPoly(out, rim.w - 0.4), lz.cx, cy); ctx.stroke();
       }
 
-      if (acetate || brow) {                                   // 장식 리벳
+      if ((acetate || brow) && !prof && !frame.sun) {          // 장식 리벳
         ctx.fillStyle = metalGradient(ctx, Frames.COLORS.silver, ey - 1.5, ey + 1.5);
         ctx.beginPath(); ctx.arc(ex + side * 0.9, ey - 0.75, 0.36, 0, Math.PI * 2); ctx.fill();
         ctx.beginPath(); ctx.arc(ex + side * 0.9, ey + 0.65, 0.36, 0, Math.PI * 2); ctx.fill();
@@ -455,22 +580,25 @@
   }
 
   /* 안경테 미리보기(선택 버튼용) */
-  function drawThumb(canvas, frame, colorKey) {
+  function drawThumb(canvas, frame, colorKey, o) {
+    o = o || {};
     var cw = canvas.width, ch = canvas.height, ctx = canvas.getContext('2d');
     ctx.clearRect(0, 0, cw, ch);
-    var total = 2 * frame.A + frame.DBL + 9;
-    var s = Math.min((cw - 6) / total, (ch - 6) / (frame.B + 8));
+    if (o.bg) { ctx.fillStyle = o.bg; ctx.fillRect(0, 0, cw, ch); }        // 렌즈 색은 아래 그림에 곱하므로 바탕이 있어야 보인다
+    var pf = frame.rim.prof, side = pf ? 2 * (frame.rim.w + (pf.ear || 0)) + 3 : 9, pad = o.pad == null ? 6 : o.pad;
+    var total = 2 * frame.A + frame.DBL + side;
+    var s = Math.min((cw - pad) / total, (ch - pad) / (frame.B + 8 + (pf ? 2 * frame.rim.w : 0)));
     var geom = {
       mmPerPx: 1 / s, roll: 0, mid: { x: cw / 2, y: ch / 2 - 2.2 * s },
       eyes: { L: { pupil: { x: cw / 2 - 31.5 * s, y: ch / 2 - 2.2 * s } }, R: { pupil: { x: cw / 2 + 31.5 * s, y: ch / 2 - 2.2 * s } } }
     };
     var lay = frameLayout(geom, frame, { scale: 1, dy: 2.2 });
-    drawGlasses(ctx, lay, colorKey, { shadow: false, edgeBand: false });
+    drawGlasses(ctx, lay, colorKey, { shadow: !!o.shadow, edgeBand: false, tint: o.tint || null });
   }
 
   return {
     frameLayout: frameLayout, depthGrid: depthGrid, gridAt: gridAt, depthFactor: depthFactor, depthConfig: depthConfig,
-    sourceData: sourceData, forgetSource: forgetSource, warpLens: warpLens,
+    sourceData: sourceData, forgetSource: forgetSource, warpLens: warpLens, TINTS: TINTS, MIRRORS: MIRRORS, tintOf: tintOf,
     drawGlasses: drawGlasses, drawContour: drawContour, drawThumb: drawThumb
   };
 });

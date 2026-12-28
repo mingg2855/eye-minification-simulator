@@ -1015,3 +1015,31 @@ html:not([data-ui="simple"]) #toneCard { display: none; }
 /* 찍은 뒤 화면: 추천 순위(톤 이름과 함께)는 작은 꼬리표로 */
 .shot-tone { justify-self: start; margin-top: 3px; padding: 2px 9px; border-radius: 999px; background: #E3F1E8; color: #0B4A28; font-size: 12px; font-style: normal; font-weight: 800; line-height: 1.5; }
 .shot-tone[hidden] { display: none; }
+
+/* ── 안경 | 선글라스(12/28) ────────────────────────────────────────────
+   안경테 줄 위의 두 단추. 눌린 쪽이 흰 알약. 손가락으로 누르기 쉽게 보이는 것보다 위아래로 넓게 눌린다.
+   선글라스를 골랐을 때만 찍기 단추 오른쪽에 "렌즈 색" 단추(그림 속 렌즈가 지금 색으로 찬다)와 더보기의 "선글라스 렌즈" 칸이 나온다 */
+.wear-tabs { justify-self: center; display: inline-grid; grid-template-columns: 1fr 1fr; gap: 2px; padding: 3px; border-radius: 999px;
+  background: rgba(0, 20, 10, 0.5); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.3); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+.wear-tabs[hidden] { display: none; }
+.wear-tabs button { position: relative; min-width: 92px; height: 34px; padding: 0 16px; border: 0; border-radius: 999px; background: transparent; color: rgba(255, 255, 255, 0.9);
+  font: 800 14.5px/1 var(--font-body); letter-spacing: -0.01em; cursor: pointer; transition: background-color 0.15s ease, color 0.15s ease; }
+.wear-tabs button::after { content: ""; position: absolute; inset: -7px 0; }
+.wear-tabs button[aria-pressed="true"] { background: #fff; color: #003118; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3); }
+.wear-tabs button:focus-visible { outline: 3px solid var(--lemon); outline-offset: 2px; }
+html:not([data-ui="simple"]) .wear-tabs { display: none; }
+.hud .rail-box .wear-tabs { margin-bottom: 4px; }
+@media (max-height: 620px) { .wear-tabs button { height: 30px; font-size: 13.5px; min-width: 84px; } .hud .rail-box .wear-tabs { margin-bottom: 2px; } }
+@media (max-height: 480px) { .wear-tabs button { height: 26px; font-size: 12.5px; min-width: 76px; } }
+@media (prefers-reduced-motion: reduce) { .wear-tabs button { transition: none; } }
+.hud-shoot #hudSun { grid-column: 3; justify-self: start; align-self: center; }
+.hud-sun .sun-lens { fill: var(--sun, #666); }
+html:not([data-ui="simple"]) #sunCard { display: none; }
+.sun-picks { margin-top: 4px; }
+.sun-picks button { justify-items: center; gap: 5px; }
+.sun-picks button span { font-size: 12.5px; font-weight: 700; color: var(--ink-2); }
+.sun-dot { display: block; width: 22px; height: 22px; border-radius: 50%; background: var(--c, #666); box-shadow: inset 0 0 0 1px rgba(13, 16, 34, 0.18); }
+.sun-dens { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 10px; margin-top: 10px; font-size: 13.5px; font-weight: 700; color: var(--ink-2); }
+.sun-dens output { font-variant-numeric: tabular-nums; color: var(--ink); }
+.sun-dens input { grid-column: 1 / -1; }
+.sun-card .fine { margin-top: 6px; }

@@ -148,6 +148,11 @@
               <button type="button" class="hud-step" id="hudAxPlus" aria-label="축 늘리기">+</button>
             </div>
             <div class="rail-box" id="baseBox">
+              <!-- 안경 | 선글라스: 고르면 아래 줄이 그 종류의 테로 바뀐다. 테는 그대로 옆으로 밀어서 고른다 -->
+              <div class="wear-tabs" id="wearTabs" role="group" aria-label="안경 종류" hidden>
+                <button type="button" data-wear="glasses" aria-pressed="true">안경</button>
+                <button type="button" data-wear="sun" aria-pressed="false">선글라스</button>
+              </div>
               <p class="tone-line" id="hudTone" role="status"></p>
               <div class="rail" id="hudRail" role="group" aria-label="매장 안경테"></div>
               <p class="rail-label"><b id="hudLabel"></b><span class="swatches mini" id="hudColors" role="group" aria-label="안경테 색상"></span></p>
@@ -157,10 +162,11 @@
               <div class="rail" id="recoRail" role="group" aria-label="추천 안경테"></div>
               <p class="rail-label" id="recoLabel"></p>
             </div>
-            <!-- 인스타그램 카메라처럼 맨 아래 가운데에 찍기(저장) 단추, 그 왼쪽에 쓰기 전 -->
+            <!-- 인스타그램 카메라처럼 맨 아래 가운데에 찍기(저장) 단추, 그 왼쪽에 쓰기 전, 오른쪽에 렌즈 색(선글라스를 골랐을 때만. 누를 때마다 색이 바뀐다) -->
             <div class="hud-shoot" id="hudShoot">
               <button type="button" class="hud-ic" id="hudBefore" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="3.5"/><path d="M12 4.5v15M7 12h2M15 12h2"/></svg><span>쓰기 전</span></button>
               <button type="button" class="hud-shutter" id="hudShot" aria-label="사진 찍기" title="사진 찍기"><i aria-hidden="true"></i><span>찍기</span></button>
+              <button type="button" class="hud-ic hud-sun" id="hudSun" hidden><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.6 8.8h18.8"/><path class="sun-lens" d="M4.1 8.8v2.7a3.25 3.25 0 0 0 6.5 0V8.8z"/><path class="sun-lens" d="M13.4 8.8v2.7a3.25 3.25 0 0 0 6.5 0V8.8z"/><path d="M10.6 10.3c.9-.8 1.9-.8 2.8 0"/></svg><span>렌즈 색</span></button>
             </div>
           </div>
           <!-- 찍은 뒤: 화면이 멈추고, 단추들이 있던 자리에 고른 안경의 사진·제품명·가격이 나온다 -->
@@ -287,6 +293,26 @@
         <div class="tone-body" id="toneBody"></div>
         <p class="fine tone-tip">하얀 빛(낮 햇빛이나 흰 형광등)에서 재야 잘 맞아요. 노란 조명 아래에서는 결과가 달라질 수 있어요.</p>
         <p class="fine">얼굴의 피부·머리·눈 색으로 어림한 추천이라, 전문가가 색 천을 대 보고 정하는 것과는 다를 수 있어요. 사진은 기기 밖으로 나가지 않아요.</p>
+      </section>
+
+      <!-- 선글라스 렌즈(새 화면, 선글라스를 골랐을 때만): 렌즈 색과 농도. 화면 아래의 "렌즈 색" 단추와 같은 값이다 -->
+      <section class="card step sun-card" id="sunCard" hidden>
+        <div class="step-head">
+          <h2>선글라스 렌즈</h2>
+          <p class="now" id="sunNow" role="status"></p>
+        </div>
+        <div class="presets sun-picks" id="sunPicks" role="group" aria-label="렌즈 색">
+          <button type="button" data-tint="" aria-pressed="true"><i class="sun-dot" aria-hidden="true"></i><span>처음 렌즈</span></button>
+          <button type="button" data-tint="smoke" aria-pressed="false"><i class="sun-dot" aria-hidden="true"></i><span>스모크</span></button>
+          <button type="button" data-tint="brown" aria-pressed="false"><i class="sun-dot" aria-hidden="true"></i><span>브라운</span></button>
+          <button type="button" data-tint="green" aria-pressed="false"><i class="sun-dot" aria-hidden="true"></i><span>그린</span></button>
+        </div>
+        <div class="sun-dens">
+          <label for="sunDens">렌즈 농도</label>
+          <output id="sunDensOut" for="sunDens"></output>
+          <input type="range" id="sunDens" min="20" max="90" step="5" value="80">
+        </div>
+        <p class="fine">도수는 선글라스에도 그대로 적용돼요. 농도를 낮추면 렌즈 안쪽의 눈이 더 잘 보여요. 렌즈 겉면에 주변이 비치는 모습은 그리지 않아요.</p>
       </section>
 
       <section class="card step" id="lensCard">
@@ -594,6 +620,7 @@
 <script src="js/frames.js"></script>
 <script src="js/catalog.js"></script>
 <script src="js/shop.js"></script>
+  <script src="js/sun.js"></script>
 <script src="js/face-detect.js"></script>
 <script src="js/sample-face.js"></script>
 <script src="js/render.js"></script>
