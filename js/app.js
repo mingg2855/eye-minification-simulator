@@ -403,14 +403,26 @@
     var ar, w, cy;
     if (SIMPLE) {
       /* 올린 사진: 화면을 가득 채운다. 아래쪽은 단추들이 덮으므로 눈높이를 위쪽 36% 자리에 두고, 머리 전체가 단추 위에 들어오게 넉넉히 잡는다.
-         사진이 그만큼 크지 않으면 조금(20%까지) 당겨 잡고, 그래도 모자란 곳은 drawPane 이 가장자리 색으로 채운다 */
+         사진이 그만큼 크지 않으면 조금(20%까지) 당겨 잡고, 그래도 사진 폭이 모자라면 사진 폭 전체가 화면 폭에 차도록 더 당긴다(좌우는 비우지 않는다).
+         위아래는 단추들에 가리지 않는 곳에 빈 데가 없도록 범위를 민다. 사진이 낮아서 그곳을 다 덮지 못하면 사진 전체가 그 안에 보이게 민다.
+         이때 범위가 사진 위나 아래로 나가는데, 나간 곳은 drawPane 이 화면 바탕색으로 둔다
+         (12/28 18시 판까지는 사진의 맨 가장자리 줄을 늘여서 채웠는데, 머리카락이나 옷이 사진 끝에 닿아 있는 사진에서는 세로 줄무늬로 보였다).
+         다만 눈이 사진 위쪽에 바짝 붙은 사진은 다 밀어 올리면 눈과 안경이 위쪽 단추와 결과 문장에 가리므로, 눈높이가 eyeMin 보다 올라가지
+         않는 데까지만 밀고 그 위는 비워 둔다(더보기를 열면 사진 칸이 낮아서 거의 밀지 않는다).
+         더보기를 열었을 때의 값(눈높이 46%)은 사진 칸이 낮아지는 좁은 화면에만 쓴다. 넓은 화면에서는 더보기가 옆에 열리고 사진 칸 높이와
+         아래 단추들이 그대로라, 눈높이를 내리면 입과 턱이 단추들에 가린다 */
       ar = paneAr();
-      var open = sheetOpen(), eyeAt = open ? 0.46 : 0.36, w0 = faceW * Math.max(1.7, (open ? 1.9 : 2.6) * ar), h0 = w0 / ar;
+      var open = sheetOpen() && viewMode() === 'blink';
+      var eyeAt = open ? 0.46 : 0.36, eyeMin = open ? 0.44 : 0.24, w0 = faceW * Math.max(1.7, (open ? 1.9 : 2.6) * ar), h0 = w0 / ar;
       var k0 = Math.min(1, W / w0, H / h0);
-      if (k0 < 1) { k0 = Math.max(k0, 0.8); w0 *= k0; h0 *= k0; }
-      var x0 = g.mid.x - w0 / 2, y0 = g.mid.y - h0 * eyeAt;
-      if (w0 <= W) x0 = clamp(x0, 0, W - w0);
-      if (h0 <= H) y0 = clamp(y0, 0, H - h0);
+      if (k0 < 1) k0 = Math.max(k0, 0.8);
+      w0 = Math.min(w0 * k0, W); h0 = w0 / ar;
+      var x0 = clamp(g.mid.x - w0 / 2, 0, W - w0), y0 = g.mid.y - h0 * eyeAt;
+      var ph = $('paneAfter').clientHeight, seen = 1;                           // 화면 높이 가운데 아래 단추들에 가리지 않는 몫
+      if (ph > 0 && viewMode() === 'blink' && !sheetOpen()) seen = clamp((ph - $('hudBottom').offsetHeight) / ph, 0.4, 1);
+      var room = H - h0 * seen;                                                 // 0 이상이면 사진이 보이는 곳을 다 덮을 수 있다
+      y0 = clamp(y0, Math.min(0, room), Math.max(0, room));
+      y0 = Math.min(y0, g.mid.y - h0 * eyeMin);
       return { x: x0, y: y0, w: w0, h: h0 };
     }
     if (zoom === 'eyes') { ar = 2.4; w = faceW * 1.06; cy = g.mid.y + faceW * 0.025; }
@@ -445,15 +457,11 @@
       ctx.drawImage(src, crop.x, crop.y, crop.w, crop.h, 0, 0, w, hh);
       return;
     }
-    /* 보여 줄 범위가 사진 밖으로 나간다(새 화면). 사진의 맨 가장자리 줄을 늘여서 바깥을 채운다 */
-    var k = w / crop.w, dx = -crop.x * k, dy = -crop.y * k, dw = sw * k, dh = sh * k, e = Math.max(2, Math.round(sh * 0.01));
-    ctx.fillStyle = '#0d1022'; ctx.fillRect(0, 0, w, hh);
-    if (dy > 0) ctx.drawImage(src, 0, 0, sw, e, dx, 0, dw, dy + 1);
-    if (dy + dh < hh) ctx.drawImage(src, 0, sh - e, sw, e, dx, dy + dh - 1, dw, hh - dy - dh + 1);
-    ctx.drawImage(src, 0, 0, sw, sh, dx, dy, dw, dh);
-    var xl = Math.ceil(dx), xr = Math.floor(dx + dw);
-    if (xl > 0) ctx.drawImage(cv, xl, 0, 2, hh, 0, 0, xl + 1, hh);
-    if (xr < w) ctx.drawImage(cv, xr - 2, 0, 2, hh, xr - 1, 0, w - xr + 1, hh);
+    /* 보여 줄 범위가 사진 밖으로 나간다(새 화면에서 올린 사진이 화면보다 낮을 때). 바깥은 화면 바탕색(style.css 의 --stage)으로 둔다.
+       12/28 18시 판까지는 사진의 맨 가장자리 줄을 늘여서 채웠다. 머리카락이나 옷이 사진 끝에 닿은 사진에서 세로 줄무늬로 보여서 그만두었다 */
+    var k = w / crop.w;
+    ctx.fillStyle = '#06140C'; ctx.fillRect(0, 0, w, hh);
+    ctx.drawImage(src, 0, 0, sw, sh, -crop.x * k, -crop.y * k, sw * k, sh * k);
   }
   /* 새 화면: 장면 전체를 보여 주면 세로로 남는 곳이 생길 수 있다(가로로 긴 PC 카메라를 세로로 긴 창에서 볼 때 등).
      그림이 아래 단추들 위의 빈 곳보다 낮으면 그 빈 곳의 가운데에 두고, 아니면 맨 위에 붙인다(남는 곳과 그림 아래쪽은 단추들이 덮는다). */
@@ -1272,6 +1280,7 @@
   function svgEl(name, attrs) { var e = document.createElementNS(SVG_NS, name); for (var k in attrs) e.setAttribute(k, attrs[k]); return e; }
   function enterAdjust() {
     if (!photo || photo.detecting) return;
+    if (SIMPLE && sheetOpen()) setSheet(false);        // 새 화면: 더보기를 연 채로 맞추면 휴대폰에서는 낮아진 사진 칸의 눈 자리를 안내 칸이 덮는다. 닫고 화면 전체에서 맞춘다
     var g = photo.geom, W = photo.canvas.width, H = photo.canvas.height;
     var crop = photo.guess ? { x: 0, y: 0, w: W, h: H } : cropRect('face');
     adjust = {
@@ -1296,10 +1305,18 @@
     var svg = $('adjustLayer'), c = adjust.crop, W = photo.canvas.width, H = photo.canvas.height;
     svg.textContent = '';
     svg.setAttribute('viewBox', c.x + ' ' + c.y + ' ' + c.w + ' ' + c.h);
-    svg.setAttribute('preserveAspectRatio', 'none');
+    /* 새 화면에서는 그림(캔버스)이 칸 안에 비율 그대로, 위쪽 가운데에 놓인다(object-fit: contain. 맞추는 동안 --fit-top 은 0).
+       보여 주는 범위와 칸의 모양이 다르면(PC 에서 두 칸을 한 칸으로 볼 때, 얼굴을 못 찾아 사진 전체를 보여 줄 때, 사진이 화면보다 낮을 때)
+       칸 전체에 늘여 놓으면 동그라미가 그림과 어긋나므로, 동그라미도 그림과 같은 식으로 놓는다 */
+    svg.setAttribute('preserveAspectRatio', SIMPLE ? 'xMidYMin meet' : 'none');
+    function fit() {                                   // 그림이 놓인 자리(화면 좌표)와 배율(화면 화소 ÷ 사진 화소)
+      var r = svg.getBoundingClientRect(), sx = (r.width || 480) / c.w, sy = (r.height || 480) / c.h, ox = 0;
+      if (SIMPLE) { sx = sy = Math.min(sx, sy); ox = (r.width - c.w * sx) / 2; }
+      return { left: r.left + ox, top: r.top, sx: sx, sy: sy };
+    }
     function toImage(e) {
-      var r = svg.getBoundingClientRect();
-      return { x: c.x + (e.clientX - r.left) / r.width * c.w, y: c.y + (e.clientY - r.top) / r.height * c.h };
+      var f = fit();
+      return { x: c.x + (e.clientX - f.left) / f.sx, y: c.y + (e.clientY - f.top) / f.sy };
     }
     ['a', 'b'].forEach(function (k, i) {
       var hit = svgEl('circle', { class: 'hit' });     // 손가락으로 잡기 쉽게 동그라미보다 넓은 투명 영역
@@ -1307,10 +1324,9 @@
       var dot = svgEl('circle', { class: 'dot', r: Math.max(1.2, c.w / 280) });
       var grab = null;
       function place() {
-        var shown = svg.getBoundingClientRect().width || 480;
         [hit, ring, dot].forEach(function (el) { el.setAttribute('cx', adjust[k].x); el.setAttribute('cy', adjust[k].y); });
         ring.setAttribute('r', adjust.r);
-        hit.setAttribute('r', Math.max(adjust.r * 1.15, 24 * c.w / shown));
+        hit.setAttribute('r', Math.max(adjust.r * 1.15, 24 / fit().sx));
       }
       ring._place = place;
       hit.addEventListener('pointerdown', function (e) {
