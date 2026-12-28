@@ -52,7 +52,7 @@ const cases = {
     const s = await open([], () => { try { Object.defineProperty(navigator, 'mediaDevices', { value: undefined, configurable: true }); } catch (e) {} });
     await bootOut(s.page); const tBoot = Date.now() - s.t0; await s.page.waitForTimeout(900);
     let v = await view(s.page);
-    ok('카메라 없음: 로딩 화면이 곧 걷히고 안내 화면', v.gate && !v.sample && tBoot < 4000, { ms: tBoot, title: v.title, msg: v.msg });
+    ok('카메라 없음: 로딩 화면이 5초 뒤 곧 걷히고 안내 화면', v.gate && !v.sample && tBoot >= 4900 && tBoot < 6500, { ms: tBoot, title: v.title, msg: v.msg });
     ok('카메라 없음: 쓸 수 없다고 알리고 사진 단추만', v.title === '여기서는 카메라를 쓸 수 없어요' && /사진을 올리면/.test(v.msg) && !v.gateCam && v.gatePhoto && v.inert, v);
     await s.page.screenshot({ path: 'out/nu_nocam_gate.png' });
     const [chooser] = await Promise.all([s.page.waitForEvent('filechooser', { timeout: 5000 }).catch(() => null), s.page.click('#gatePhoto')]);

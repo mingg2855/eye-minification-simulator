@@ -70,14 +70,16 @@ const { chromium } = require('playwright-core');
   ok('찍은 뒤에는 화면이 멈춰 있다', b1 === b2);
   await shot('1shot');
 
-  // 3. 사진 저장: 결과 카드가 내려받아진다
+  // 3. 사진 저장: 안경 쓴 얼굴 사진 한 장이 내려받아진다
   if (p.save) {
     const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 20000 }), page.click('#shotSave')]);
     const path = 'out/nus_' + tag + '_card.png';
     await dl.saveAs(path);
     await page.waitForTimeout(300);
-    ok('사진 저장을 누르면 결과 카드를 내려받는다', dl.suggestedFilename() === 'eye-size-preview.png' && require('fs').statSync(path).size > 50000, dl.suggestedFilename());
-    ok('저장했다고 그 칸에 알린다', /저장했어요/.test((await panel()).note));
+    const png = require('fs').readFileSync(path), pw = png.readUInt32BE(16), phh = png.readUInt32BE(20);     // PNG 머리말의 가로·세로
+    ok('사진 저장을 누르면 사진을 내려받는다', dl.suggestedFilename() === 'eye-size-preview.png' && png.length > 50000, dl.suggestedFilename());
+    ok('저장한 사진은 안경 쓴 얼굴만(4:5 한 장. 쓰기 전·후 카드가 아니다)', pw >= 720 && pw <= 1600 && Math.abs(pw / phh - 0.8) < 0.01, { w: pw, h: phh });
+    ok('저장했다고 그 칸에 알린다', /사진을 저장했어요/.test((await panel()).note));
   } else ok('저장 단추가 보인다', false);
 
   // 4. 다시 찍기 / Esc

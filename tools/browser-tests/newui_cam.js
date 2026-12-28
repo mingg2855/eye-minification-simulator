@@ -28,6 +28,9 @@ const { chromium } = require('playwright-core');
       titles: Array.from($('hudRail').children).map(b => (b.getAttribute('title') || '') + '|' + (b.getAttribute('aria-label') || '')).join(' / ')
     };
   });
+  // 로딩 화면이 걷힌 때를 적어 둔다(들어온 때부터 잰 밀리초)
+  await page.addInitScript(() => { document.addEventListener('DOMContentLoaded', () => { const b = document.getElementById('boot'); if (!b) return;
+    new MutationObserver(() => { if (b.classList.contains('out') && !window.__bootOutAt) window.__bootOutAt = performance.now(); }).observe(b, { attributes: true, attributeFilter: ['class'] }); }); });
   const t0 = Date.now();
   await page.goto(process.env.URL || 'http://127.0.0.1:8765/index.html', { waitUntil: 'load' });
   await page.evaluate(() => { try { localStorage.clear(); } catch (e) {} });
@@ -40,6 +43,8 @@ const { chromium } = require('playwright-core');
   await page.waitForFunction(() => document.getElementById('boot').classList.contains('out'), null, { timeout: 120000 });
   const tBoot = Date.now();
   await page.waitForTimeout(900);
+  const bootAt = await page.evaluate(() => window.__bootOutAt);
+  ok('로딩 화면(브랜드 화면)은 적어도 5초 동안 보인다', bootAt >= 4900, Math.round(bootAt));
   v = await view();
   ok('로딩 화면이 걷히면 바로 카메라 화면', v.live && !v.gate && !v.sample, v);
   ok('얼굴을 이미 찾았고 어울리는 순서로 줄을 세웠다', !v.chip && /#1/.test(v.rail) && /톤에 어울리는/.test(v.tone), v.rail);
