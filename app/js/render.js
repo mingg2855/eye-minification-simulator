@@ -168,7 +168,7 @@
   /* 미러 렌즈의 겉면 반사: 렌즈 위에서 아래로 가는 색 띠(자리 0~1, 색). 비치는 둘레를 계산한 것이 아니라 그런 렌즈가 흔히 띠는 색을 얹은 것이다 */
   var MIRRORS = {
     blue: [[0, 'rgba(170,214,255,0.50)'], [0.32, 'rgba(52,120,235,0.46)'], [0.72, 'rgba(58,72,200,0.40)'], [1, 'rgba(150,84,170,0.42)']],
-    silver: [[0, 'rgba(236,241,246,0.44)'], [0.42, 'rgba(160,174,190,0.24)'], [1, 'rgba(96,108,124,0.10)']]
+    silver: [[0, 'rgba(232,238,246,0.42)'], [0.5, 'rgba(206,216,230,0.32)'], [1, 'rgba(160,172,190,0.22)']]
   };
   function tintOf(key, dens, mirror) {
     var t = TINTS[key];
@@ -588,9 +588,14 @@
     var pf = frame.rim.prof, side = pf ? 2 * (frame.rim.w + (pf.ear || 0)) + 3 : 9, pad = o.pad == null ? 6 : o.pad;
     var total = 2 * frame.A + frame.DBL + side;
     var s = Math.min((cw - pad) / total, (ch - pad) / (frame.B + 8 + (pf ? 2 * frame.rim.w : 0)));
+    var my = ch / 2 - 2.2 * s, tx = frame.tex;
+    if (o.span && tx) {                                                    // 오려 낸 그림이 있는 테: 그림 폭이 칸 폭의 o.span 만큼 차고, 렌즈 가운데 높이에서 o.mid(mm) 내려온 곳이 칸의 한가운데에 오게
+      s = cw * o.span / (tx.w / tx.s);
+      my = ch / 2 - (o.mid || 0) * s - 2.2 * s;
+    }
     var geom = {
-      mmPerPx: 1 / s, roll: 0, mid: { x: cw / 2, y: ch / 2 - 2.2 * s },
-      eyes: { L: { pupil: { x: cw / 2 - 31.5 * s, y: ch / 2 - 2.2 * s } }, R: { pupil: { x: cw / 2 + 31.5 * s, y: ch / 2 - 2.2 * s } } }
+      mmPerPx: 1 / s, roll: 0, mid: { x: cw / 2, y: my },
+      eyes: { L: { pupil: { x: cw / 2 - 31.5 * s, y: my } }, R: { pupil: { x: cw / 2 + 31.5 * s, y: my } } }
     };
     var lay = frameLayout(geom, frame, { scale: 1, dy: 2.2 });
     drawGlasses(ctx, lay, colorKey, { shadow: !!o.shadow, edgeBand: false, tint: o.tint || null });

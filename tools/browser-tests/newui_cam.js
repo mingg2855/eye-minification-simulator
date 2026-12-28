@@ -185,7 +185,7 @@ const { chromium } = require('playwright-core');
   v = await view();
   ok('카메라 켜기를 누르면 다시 카메라 화면', v.live && !v.gate, v.rail);
 
-  // ── 안경 | 선글라스(12/28): 안경테 줄 위의 두 단추. 선글라스를 누르면 줄이 선글라스 4종으로 바뀌고 렌즈 안쪽이 어두워진다. 테는 그대로 줄에서 고른다
+  // ── 안경 | 선글라스(12/28): 안경테 줄 위의 두 단추. 선글라스를 누르면 줄이 선글라스 4종(제품 사진에서 오려 낸 테)으로 바뀌고 렌즈 안쪽이 어두워진다. 테는 그대로 줄에서 고른다
   const SUN = ['오벌 뿔테', '캣아이 뿔테', '무테 메탈', '투브릿지'];
   const wv = () => page.evaluate(() => {
     const $ = id => document.getElementById(id), vis = el => !!el && !el.hidden && el.getClientRects().length > 0;
@@ -195,7 +195,9 @@ const { chromium } = require('playwright-core');
       tabBox: vis($('wearTabs')) ? box($('wearTabs')) : null, each: tabs.map(box), rail: box($('hudRail')), railName: $('hudRail').getAttribute('aria-label'), vw: innerWidth, vh: innerHeight,
       sun: vis($('hudSun')) ? box($('hudSun')) : null, sunText: $('hudSun').textContent, shot: box($('hudShot')), card: vis($('sunCard')), now: $('sunNow').textContent,
       picks: Array.from($('sunPicks').children).map(b => b.textContent.trim() + (b.getAttribute('aria-pressed') === 'true' ? '*' : '')).join(' '), dens: $('sunDens').value + '/' + $('sunDensOut').textContent,
-      pics: Array.from($('hudRail').children).map(b => { const im = b.querySelector('img'); return im ? im.getAttribute('src').length : 0; }) };
+      pics: Array.from($('hudRail').children).map(b => { const im = b.querySelector('img'); return im ? im.getAttribute('src').length : 0; }),
+      photos: Array.from($('hudRail').children).map(b => { const im = b.querySelector('img'), g = window.Sun && window.Sun.byId(b.getAttribute('data-id')); return !!im && !!g && /^data:image\/webp/.test(g.thumb) && im.getAttribute('src') === g.thumb; }),
+      tex: window.Sun ? window.Sun.LIST.map(g => !!(g.tex && g.tex.img && g.tex.sh && g.tex.sh.img)) : [] };
   });
   /* 쓰기 전 그림과 쓴 후 그림(같은 장면)을 같은 크기로 줄여 견준다: 쓴 후가 뚜렷이 어두워진 화소의 몫, 왼쪽·오른쪽 개수, 남은 밝기의 평균, 그 화소들의 빨강/파랑 */
   const dark = () => page.evaluate(() => {
@@ -225,7 +227,8 @@ const { chromium } = require('playwright-core');
   ok('선글라스를 누르면 줄이 선글라스 4종으로 바뀐다(고글형은 없다)', w.wear === 'sun' && w.tabs === '안경 선글라스*' && /^(g\d(#\d)?\*?( |$)){4}$/.test(v.rail) && !/g4/.test(v.rail) && w.railName === '선글라스', v.rail);
   ok('선글라스도 어울리는 순서로 세우고 1위를 씌운다', /^g\d#1\*/.test(v.rail), v.rail);
   ok('줄 아래에는 간단한 이름과 렌즈 색', SUN.some(n => v.label.indexOf(n + ' · ') === 0) && / 렌즈$/.test(v.label) && v.labelAll === v.label, v.label);
-  ok('줄의 그림은 네 장 모두 그려져 있다', w.pics.length === 4 && w.pics.every(n => n > 2000), w.pics);
+  ok('줄의 그림은 네 장 모두 제품 사진이다', w.pics.length === 4 && w.pics.every(n => n > 2000) && w.photos.every(Boolean), { pics: w.pics, photos: w.photos });
+  ok('오려 낸 테 그림 네 장과 그림자가 모두 풀려 있다', w.tex.length === 4 && w.tex.every(Boolean), w.tex);
   ok('찍기 단추 오른쪽에 렌즈 색 단추가 생긴다', !!w.sun && w.sun.x >= w.shot.x + w.shot.w - 2 && Math.abs(w.sun.cy - w.shot.cy) < 24 && /렌즈 색/.test(w.sunText), { sun: w.sun, shot: w.shot });
   ok('도수는 선글라스에도 그대로 적용된다(결과 한 줄이 있다)', /^눈이 \d+\.\d% 작아 보여요$/.test(v.line), v.line + ' / 안경일 때 ' + glassesLine);
   await page.click('#hudRail [data-id="g1"]'); await page.waitForTimeout(600); await face();
@@ -238,10 +241,11 @@ const { chromium } = require('playwright-core');
   v = await view(); w = await wv();
   const d2 = await darkSun();
   ok('렌즈 색 단추를 누르면 다음 색(브라운)으로 바뀐다', v.label === '오벌 뿔테 · 브라운 렌즈' && d2.rb > d1.rb * 1.15, { label: v.label, smoke: d1.rb, brown: d2.rb });
+  ok('고른 테의 그림만 그 렌즈 색으로 다시 그린 그림이 되고 나머지는 제품 사진 그대로', w.photos.filter(Boolean).length === 3 && w.pics.every(n => n > 2000), { photos: w.photos, pics: w.pics });
   // 더보기의 선글라스 렌즈 칸: 색과 농도
   await page.click('#hudMore'); await page.waitForTimeout(700);
   w = await wv();
-  ok('더보기에 선글라스 렌즈 칸이 있고 지금 렌즈를 보여 준다', w.card && w.now === '브라운 85%' && /브라운\*/.test(w.picks) && w.dens === '85/85%', { now: w.now, picks: w.picks, dens: w.dens });
+  ok('더보기에 선글라스 렌즈 칸이 있고 지금 렌즈를 보여 준다', w.card && w.now === '브라운 80%' && /브라운\*/.test(w.picks) && w.dens === '80/80%', { now: w.now, picks: w.picks, dens: w.dens });
   await page.evaluate(() => { const r = document.getElementById('sunDens'); r.value = '40'; r.dispatchEvent(new Event('input', { bubbles: true })); r.dispatchEvent(new Event('change', { bubbles: true })); });
   await page.waitForTimeout(600); await face();
   w = await wv();
@@ -249,7 +253,7 @@ const { chromium } = require('playwright-core');
   ok('농도를 40%로 낮추면 렌즈가 밝아진다', w.now === '브라운 40%' && d3.keep > d2.keep + 0.15, { now: w.now, before: d2.keep, after: d3.keep });
   await page.click('#sunPicks [data-tint=""]'); await page.waitForTimeout(500);
   w = await wv();
-  ok('처음 렌즈를 누르면 그 테에 처음 들어 있던 색과 농도로 돌아간다', w.now === '스모크 85%' && /처음 렌즈\*/.test(w.picks), { now: w.now, picks: w.picks });
+  ok('처음 렌즈를 누르면 그 테에 처음 들어 있던 색과 농도로 돌아간다', w.now === '스모크 80%' && /처음 렌즈\*/.test(w.picks), { now: w.now, picks: w.picks });
   await page.click('#sheetClose'); await page.waitForTimeout(500);
   // 안경으로 돌아가면 쓰던 안경테가 그대로, 다시 선글라스로 가면 쓰던 선글라스가 그대로
   await page.click('#wearTabs [data-wear="glasses"]'); await page.waitForTimeout(900); await face();

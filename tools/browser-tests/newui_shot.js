@@ -192,11 +192,11 @@ const { chromium } = require('playwright-core');
   ok('선글라스로 바꾼 뒤에도 찍힌다', await shoot());
   p = await panel();
   const sp = await page.evaluate(() => { const on = document.querySelector('#hudRail [aria-pressed="true"]'), g = window.Sun.byId(on.getAttribute('data-id'));
-    return { model: g.model, short: g.short, A: g.A, DBL: g.DBL, railPic: on.querySelector('img').getAttribute('src'), shotPic: document.getElementById('shotPic').getAttribute('src') || '' }; });
+    return { model: g.model, short: g.short, A: g.A, DBL: g.DBL, thumb: g.thumb, railPic: on.querySelector('img').getAttribute('src'), shotPic: document.getElementById('shotPic').getAttribute('src') || '' }; });
   ok('정보 칸에 선글라스 이름이 나온다', p.id === 'g2' && p.name === sp.model, p.name);
-  ok('둘째 줄은 간단한 이름 · 크기 · 렌즈 색과 농도', p.kind === sp.short + ' · 크기 약 ' + sp.A + '□' + sp.DBL + ' · 브라운 렌즈 80%', p.kind);
+  ok('둘째 줄은 간단한 이름 · 크기 · 렌즈 색과 농도', p.kind === sp.short + ' · 크기 약 ' + Math.round(sp.A) + '□' + Math.round(sp.DBL) + ' · 브라운 렌즈 60%', p.kind);     // 어림한 치수는 1 mm 단위로 보여 준다
   ok('선글라스 가격은 관리자 칸에서 넣기 전까지 빈칸', p.price === '', p.price);
-  ok('선글라스 그림은 고른 렌즈 색으로 그린 그림이고 고르는 줄의 그림과 같다', /^data:image\//.test(sp.shotPic) && sp.shotPic === sp.railPic, sp.shotPic.slice(0, 22));
+  ok('선글라스 그림은 고른 렌즈 색으로 다시 그린 그림이고(제품 사진 그대로가 아니다) 고르는 줄의 그림과 같다', /^data:image\/png/.test(sp.shotPic) && sp.shotPic === sp.railPic && sp.shotPic !== sp.thumb, sp.shotPic.slice(0, 22));
   ok('도수와 결과 한 줄은 선글라스에서도 같이 나온다', /^도수 .+ · 눈/.test(p.line), p.line);
   await shot('4sun_shot');
   const [dl2] = await Promise.all([page.waitForEvent('download', { timeout: 20000 }), page.click('#shotSave')]);
