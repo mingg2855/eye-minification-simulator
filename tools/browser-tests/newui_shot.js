@@ -24,7 +24,7 @@ const { chromium } = require('playwright-core');
     return { open: vis($('shotPanel')), flag: document.documentElement.getAttribute('data-shot'), id: id, name: $('shotName').textContent, kind: $('shotKind').textContent,
       tone: vis($('shotTone')) ? $('shotTone').textContent : '', rank: on && on.querySelector('em') ? on.querySelector('em').textContent : '', price: $('shotPrice').textContent, line: $('shotLine').textContent,
       pic: vis($('shotPic')) ? ($('shotPic').getAttribute('src') || '').slice(0, 22) : '', picSame: !!on && on.querySelector('img') && on.querySelector('img').getAttribute('src') === $('shotPic').getAttribute('src'),
-      base: p && { name: p.brand + ' ' + p.model, short: p.short, price: p.price, A: p.A, DBL: p.DBL }, box: vis($('shotPanel')) ? box($('shotPanel')) : null, vh: innerHeight, vw: innerWidth,
+      base: p && { name: p.brand + ' ' + p.model, short: p.short, price: p.price, A: p.A, DBL: p.DBL, est: !!p.est }, box: vis($('shotPanel')) ? box($('shotPanel')) : null, vh: innerHeight, vw: innerWidth,
       hidden: ['hudBottom', 'hudRxBox'].map(i => getComputedStyle($(i)).visibility).join(), save: vis($('shotSave')), back: vis($('shotBack')), note: $('shotNote').textContent, verdict: vis($('verdict')),
       cv: { w: $('cvAfter').width, h: $('cvAfter').height }, pane: { w: $('paneAfter').clientWidth, h: $('paneAfter').clientHeight }, side: $('viewer').getAttribute('data-mode') === 'side', chip: vis($('liveChip')) };
   });
@@ -60,7 +60,8 @@ const { chromium } = require('playwright-core');
   p = await panel();
   ok('찍으면 안경 정보 화면이 뜬다', p.open && p.flag === '1' && p.back, { name: p.name, kind: p.kind, price: p.price });
   ok('제품명은 고른 테의 것', p.base && p.name === p.base.name, [p.name, p.base && p.base.name]);
-  ok('간단한 이름과 크기가 같이 나온다', p.base && p.kind.indexOf(p.base.short) === 0 && p.kind.indexOf(p.base.A + '□' + p.base.DBL) > 0, p.kind);
+  const sizeOf = b => b.est ? '렌즈 가로 약 ' + Math.round(b.A) + ' · 브리지 약 ' + Math.round(b.DBL) + ' mm' : '렌즈 가로 ' + b.A + ' · 브리지 ' + b.DBL + ' mm';     // 어림한 치수는 '약'과 1 mm 단위
+  ok('간단한 이름과 크기가 글로 같이 나온다(□ 표기는 쓰지 않는다)', p.base && p.kind === p.base.short + ' · ' + sizeOf(p.base) && p.kind.indexOf('□') < 0, p.kind);
   ok('추천 순위는 톤 이름과 함께 꼬리표로 나온다(순위 밖의 테면 꼬리표가 없다)', p.rank ? new RegExp('^((봄 웜|여름 쿨|가을 웜|겨울 쿨) 톤 )?추천 ' + p.rank + '위$').test(p.tone) && !/추천/.test(p.kind) : p.tone === '', [p.tone, p.rank, lay.tone]);
   ok('가격표가 읽힌 테면 가격이, 아니면 빈칸', p.base && p.price === (p.base.price ? won(p.base.price) : ''), [p.price, p.base && p.base.price]);
   ok('안경 사진은 고르는 줄의 사진과 같다', /^data:image\//.test(p.pic) && p.picSame, p.pic);
@@ -194,7 +195,7 @@ const { chromium } = require('playwright-core');
   const sp = await page.evaluate(() => { const on = document.querySelector('#hudRail [aria-pressed="true"]'), g = window.Sun.byId(on.getAttribute('data-id'));
     return { model: g.model, short: g.short, A: g.A, DBL: g.DBL, thumb: g.thumb, railPic: on.querySelector('img').getAttribute('src'), shotPic: document.getElementById('shotPic').getAttribute('src') || '' }; });
   ok('정보 칸에 선글라스 이름이 나온다', p.id === 'g2' && p.name === sp.model, p.name);
-  ok('둘째 줄은 간단한 이름 · 크기 · 렌즈 색과 농도', p.kind === sp.short + ' · 크기 약 ' + Math.round(sp.A) + '□' + Math.round(sp.DBL) + ' · 브라운 렌즈 60%', p.kind);     // 어림한 치수는 1 mm 단위로 보여 준다
+  ok('둘째 줄은 간단한 이름 · 크기 · 렌즈 색과 농도', p.kind === sp.short + ' · 렌즈 가로 약 ' + Math.round(sp.A) + ' · 브리지 약 ' + Math.round(sp.DBL) + ' mm · 브라운 렌즈 60%', p.kind);     // 어림한 치수는 1 mm 단위로 보여 준다
   ok('선글라스 가격은 관리자 칸에서 넣기 전까지 빈칸', p.price === '', p.price);
   ok('선글라스 그림은 고른 렌즈 색으로 다시 그린 그림이고(제품 사진 그대로가 아니다) 고르는 줄의 그림과 같다', /^data:image\/png/.test(sp.shotPic) && sp.shotPic === sp.railPic && sp.shotPic !== sp.thumb, sp.shotPic.slice(0, 22));
   ok('도수와 결과 한 줄은 선글라스에서도 같이 나온다', /^도수 .+ · 눈/.test(p.line), p.line);
@@ -221,7 +222,7 @@ const { chromium } = require('playwright-core');
   await page.click('#shotBack'); await page.waitForTimeout(400);
   await page.click('#wearTabs [data-wear="glasses"]'); await page.waitForTimeout(600);
   await shoot(); p = await panel();
-  ok('안경으로 돌아와 찍으면 다시 안경 정보(렌즈 색 없음)', /^s\d$/.test(p.id) && !/렌즈/.test(p.kind), p.kind);
+  ok('안경으로 돌아와 찍으면 다시 안경 정보(렌즈 색 없음)', /^s\d$/.test(p.id) && !/렌즈 \d+%/.test(p.kind) && / mm$/.test(p.kind), p.kind);     // 크기 글("렌즈 가로 …")로 끝나고 렌즈 색 토막은 없다
   await page.click('#shotBack');
 
   console.log(logs.length ? logs.join('\n') : 'no console errors');

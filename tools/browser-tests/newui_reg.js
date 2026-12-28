@@ -118,7 +118,7 @@ const { chromium } = require('playwright-core');
   let open = false;
   for (let i = 0; i < 5 && !open; i++) { await page.click('#hudShot'); await page.waitForTimeout(500); open = await page.evaluate(() => !document.getElementById('shotPanel').hidden); if (!open) await page.waitForTimeout(800); }
   const pn = await page.evaluate(() => { const $ = id => document.getElementById(id); return { name: $('shotName').textContent, kind: $('shotKind').textContent, price: $('shotPrice').textContent, pic: ($('shotPic').getAttribute('src') || '').slice(0, 22) }; });
-  ok('찍은 뒤 화면에 등록한 제품명·크기·가격·사진이 나온다', open && pn.name === '시험 등록테 T-1' && /^블랙 뿔테 · 크기 약 50□12$/.test(pn.kind) && pn.price === '99,000원' && /^data:image\/jpeg/.test(pn.pic), pn);
+  ok('찍은 뒤 화면에 등록한 제품명·크기·가격·사진이 나온다', open && pn.name === '시험 등록테 T-1' && /^블랙 뿔테 · 렌즈 가로 약 50 · 브리지 약 12 mm$/.test(pn.kind) && pn.price === '99,000원' && /^data:image\/jpeg/.test(pn.pic), pn);
   await shot('4shot');
   await page.click('#shotBack'); await page.waitForTimeout(300);
 

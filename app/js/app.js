@@ -633,7 +633,8 @@
     var g = photo.geom, lay = sim.layout, frame = sim.frame, lens = sim.lens, s = sim.summary;
     $('frameSizeOut').textContent = lay.A.toFixed(0) + ' mm';
     var faceMm = Math.hypot(g.faceR.x - g.faceL.x, g.faceR.y - g.faceL.y) * g.mmPerPx;
-    $('frameNote').textContent = '규격 ' + lay.A.toFixed(0) + '□' + frame.DBL + ' · 테 전체 폭 약 ' + Math.round(2 * lay.A + frame.DBL + 6) + ' mm · 얼굴 폭 약 ' + Math.round(faceMm) + ' mm';
+    var gp = goodsById(frame.id), totalMm = gp && gp.total > 0 && gp.A > 0 ? gp.total * lay.A / gp.A : 2 * lay.A + frame.DBL + 6;     // 실제 제품은 표에 적힌 전체 폭(테 크기를 바꾸면 그 비율로)
+    $('frameNote').textContent = '렌즈 가로 ' + lay.A.toFixed(0) + ' · 브리지 ' + frame.DBL + ' mm · 테 전체 폭 약 ' + Math.round(totalMm) + ' mm · 얼굴 폭 약 ' + Math.round(faceMm) + ' mm';
     var vdv = vdNow(), vdEst = vdEstimate();
     $('vdOut').textContent = mmText(vdv) + ' mm' + (state.vdAuto ? (vdEst > 0 ? ' · 자동' : ' · 기본') : ' · 직접');
     if (state.vdAuto && +$('vd').value !== vdv) { $('vd').value = String(vdv); paintRange($('vd')); }
@@ -1501,7 +1502,7 @@
       ctx.fillText(prod, M, by);
       by += extra;
     }
-    var spec = tagText() + ' · ' + (SIMPLE ? simpleName(sim.frame) + (goods ? ' ' + (goods.est ? '약 ' : '') + goods.A + '□' + goods.DBL : '') : sim.frame.name);
+    var spec = tagText() + ' · ' + (SIMPLE ? simpleName(sim.frame) + (goods ? ' · ' + sizeText(goods) : '') : sim.frame.name);
     ctx.fillStyle = ginfo ? CARD.ink2 : CARD.ink; fitFont(ctx, spec, ginfo ? '700' : '800', ginfo ? 27 : 30, W - 2 * M, 18);
     ctx.fillText(spec, M, by);
     var more = '렌즈 가장자리 두께 ' + s.etMax.toFixed(1) + ' mm · 렌즈 무게 ' + s.mass.toFixed(1) + ' g · 렌즈와 눈 사이 ' + mmText(vdNow()) + ' mm';
@@ -2348,6 +2349,11 @@
     var p = goodsById(frame.id);
     return p ? (p.short || p.kind || p.brand + ' ' + p.model) : frame.name;
   }
+  /* 테 크기를 글로 쓴다: "렌즈 가로 50 · 브리지 20 mm". 안경테 안쪽에 적힌 표기(50□20)는 처음 보는 사람에게 깨진 글자처럼 보여서 쓰지 않는다.
+     치수가 적혀 있지 않아 어림한 테는 1 mm 단위로 '약'을 붙인다 */
+  function sizeText(p) {
+    return p.est ? '렌즈 가로 약 ' + Math.round(p.A) + ' · 브리지 약 ' + Math.round(p.DBL) + ' mm' : '렌즈 가로 ' + p.A + ' · 브리지 ' + p.DBL + ' mm';
+  }
   function buildRail() {                     // 지금 고른 종류의 테만: 매장 안경테 8종 또는 선글라스 4종
     var rail = $('hudRail');
     rail.textContent = '';
@@ -2427,12 +2433,17 @@
     if (info.photo) pic.setAttribute('src', info.photo);
     setHidden(pic, !info.photo);
     $('shotName').textContent = info.name;
-    var kind = p ? simpleName(frame) + ' · 크기 ' + (p.est ? '약 ' + Math.round(p.A) + '□' + Math.round(p.DBL) : p.A + '□' + p.DBL) : (frame.note || '');     // 치수가 적혀 있지 않아 어림한 테는 '약'을 붙이고 1 mm 단위로
+    var kind = p ? simpleName(frame) + ' · ' + sizeText(p) : (frame.note || '');
     var rank = p ? $('hudRail').querySelector('[data-id="' + p.id + '"] em') : null, res = tone && tone.res, pick = $('shotTone');
     pick.textContent = rank && rank.textContent ? (res && !(res.pc && res.unsure) ? res.name + ' 톤 ' : '') + '추천 ' + rank.textContent + '위' : '';
     setHidden(pick, !pick.textContent);
     if (lens) kind += ' · ' + lens.name + ' 렌즈 ' + Math.round(lens.dens * 100) + '%';       // 선글라스는 렌즈 색과 농도도
-    $('shotKind').textContent = kind;
+    var kindEl = $('shotKind');
+    kindEl.textContent = '';
+    kind.split(' · ').forEach(function (part, i) {             // 크기와 렌즈 색 토막은 한 줄에 붙여 둔다. 줄은 ' · ' 자리에서만 바뀐다("24" 와 "mm" 가 갈라지지 않게)
+      if (i) kindEl.appendChild(document.createTextNode(' · '));
+      kindEl.appendChild(i && p ? h('span', { class: 'nb', text: part }) : document.createTextNode(part));
+    });
     $('shotPrice').textContent = info.price ? won(info.price) : '';
     var line = $('shotLine'), sub = $('heroPillMm').textContent, note = $('heroNote').textContent;
     line.textContent = '';
