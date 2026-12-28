@@ -1,4 +1,4 @@
-/* 선글라스 점검: 렌즈 색 계산(농도 = 1 − 밝기), 선글라스 5종의 등록·치수·처음 렌즈, 화면 계산. 실행: node tests/sun.test.js */
+/* 선글라스 점검: 렌즈 색 계산(농도 = 1 − 밝기), 선글라스 4종의 등록·치수·처음 렌즈, 화면 계산. 실행: node tests/sun.test.js */
 const path = require('path'), js = n => require(path.join('..', 'app', 'js', n));
 const Frames = js('frames.js'), Shop = js('shop.js'), Sun = js('sun.js'), Render = js('render.js'), Sim = js('sim.js'), SampleFace = js('sample-face.js'), FaceDetect = js('face-detect.js');
 let pass = 0, fail = 0;
@@ -28,10 +28,11 @@ ok('미러 렌즈는 이름에 미러가 붙고 겉면 색 띠가 있다', mir.n
 ok('미러가 있어도 렌즈 색 계산은 같다', mir.mul.join() === Render.tintOf('blue', 0.78).mul.join());
 ok('모르는 미러는 미러 없이', Render.tintOf('smoke', 0.5, 'gold').mirror === '' && Render.tintOf('smoke', 0.5, 'gold').stops === null && Render.tintOf('smoke', 0.5, 'gold').name === '스모크');
 
-/* 선글라스 5종: 등록, 치수, 처음 렌즈 */
-ok('선글라스 5종', Sun.LIST.length === 5 && Sun.LIST.map(p => p.id).join() === 'g1,g2,g3,g4,g5', Sun.LIST.map(p => p.id));
+/* 선글라스 4종(고글형 g4 는 뺐다): 등록, 치수, 처음 렌즈 */
+ok('선글라스 4종', Sun.LIST.length === 4 && Sun.LIST.map(p => p.id).join() === 'g1,g2,g3,g5', Sun.LIST.map(p => p.id));
+ok('뺀 고글형은 테 목록에도 없다', !Frames.has('g4') && !Sun.byId('g4'));
 ok('매장 안경테 8종과 번호가 겹치지 않는다', Sun.LIST.every(p => !Shop.byId(p.id)) && Shop.LIST.every(p => !Sun.byId(p.id)));
-ok('간단한 이름이 서로 다르다', new Set(Sun.LIST.map(p => p.short)).size === 5 && new Set(Sun.LIST.map(p => p.model)).size === 5);
+ok('간단한 이름이 서로 다르다', new Set(Sun.LIST.map(p => p.short)).size === 4 && new Set(Sun.LIST.map(p => p.model)).size === 4);
 Sun.LIST.forEach(p => {
   const f = Frames.byId(p.id);
   ok(p.id + ' 테 등록', Frames.has(p.id) && f.product === true && f.sun === true && f.name === p.model, f && f.name);
@@ -47,7 +48,7 @@ Sun.LIST.forEach(p => {
     ok(p.id + ' ' + side + ' 테두리 점이 모두 수', pts.length >= 48 && pts.every(q => isFinite(q[0]) && isFinite(q[1])));
   });
 });
-ok('미러 렌즈는 고글형과 투브릿지', Sun.LIST.filter(p => p.lens.mirror).map(p => p.id).join() === 'g4,g5');
+ok('미러 렌즈는 투브릿지', Sun.LIST.filter(p => p.lens.mirror).map(p => p.id).join() === 'g5');
 ok('무테는 테두리 없음, 투브릿지는 윗막대', Frames.byId('g3').rim.type === 'none' && Frames.byId('g5').bar === true);
 
 /* 화면 계산: 선글라스를 써도 도수가 그대로 적용된다(눈이 작아 보이는 정도 summary.minif 는 같은 도수의 안경과 같다. −4.00 이면 5%대) */

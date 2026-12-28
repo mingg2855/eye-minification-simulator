@@ -1217,7 +1217,7 @@
   }
   function liveFrame(canvas, geom, info) {
     if (!live) return;
-    if (shot) return;                                 // 찍은 뒤 화면이 떠 있는 동안은 그림과 숫자를 멈춘다
+    if (shot) { if (live.seen) live.seen = info.t; return; }     // 찍은 뒤 화면이 떠 있는 동안은 그림과 숫자를 멈춘다(그동안은 얼굴이 없던 시간으로 치지 않는다)
     if (info.engine === 'failed') {
       stopCamera(); camFailed = true;
       setStatus('얼굴 인식 엔진을 불러오지 못했어요(처음 한 번은 인터넷이 필요해요). 사진을 올려서 볼 수 있어요.', 'warn');
@@ -1232,7 +1232,7 @@
       gateSync();
     }
     if (geom) {
-      if (SIMPLE && live.seen && info.t - live.seen > 4000) toneReset();     // 한참 얼굴이 없었으면 다른 사람일 수 있다. 얼굴 색을 다시 재서 줄을 다시 세운다
+      if (SIMPLE && live.seen && info.t - live.seen > TONE_AWAY) toneReset();     // 한동안 얼굴이 없었으면 다른 사람일 수 있다. 얼굴 색을 다시 재서 줄을 다시 세운다
       /* 한 사람의 두 눈 사이 거리는 변하지 않는다. 장면마다 조금씩 다르게 재어지는 값을 그대로 쓰면 두께·무게 숫자가 0.1씩 흔들리므로,
          숫자 계산에는 붙잡아 둔 값을 쓰고(0.5 mm 넘게 벗어날 때만 바꾼다), 그림의 축척은 장면마다 잰 대로 부드럽게 따라간다. */
       var pd = geom.pdPx * geom.mmPerPx;
@@ -1242,14 +1242,15 @@
       if (photo.geom.W !== W || photo.geom.H !== H) { photo.geom = FaceDetect.guessGeometry(W, H); photo.irisMmPerPx = photo.geom.mmPerPx; }
       photo.detecting = true;
       if (info.t - live.seen > 1500) { live.pd = 0; live.vd = 0; }   // 한동안 얼굴이 없었으면 다른 사람일 수 있다
+      if (SIMPLE && tone && live.seen && info.t - live.seen > TONE_AWAY) toneReset();     // 얼굴이 없는데 앞사람의 추천이 남아 있지 않게 톤 한 줄과 번호표를 지운다
     }
     geomRev++;
     liveSay(info.engine !== 'ready' ? '얼굴 인식 준비 중…' : (photo.detecting ? '얼굴을 화면 가운데에 비춰 주세요' : ''));
-    if (!bootOver) {                                            // 로딩 화면: 얼굴에 어울리는 테까지 골랐거나, 엔진이 준비되고도 한동안 얼굴이 없으면 걷는다
+    if (!bootOver) {                                            // 로딩 화면: 얼굴을 찾았거나, 엔진이 준비되고도 한동안 얼굴이 없으면 걷는다. 톤은 화면이 걷혀 얼굴이 보인 뒤에 잰다(toneFeed)
       if (info.engine === 'ready' && !live.ready) { live.ready = info.t; bootNote('얼굴을 찾고 있어요'); }
-      if (!photo.detecting && tone && !tone.res && !live.toneSaid) { live.toneSaid = true; bootNote('어울리는 톤을 찾고 있어요 · 하얀 빛에서 더 잘 맞아요'); }
       var waited = live.ready ? info.t - live.ready : 0;
-      if ((!photo.detecting && tone && tone.res) || waited > 4500 || (photo.detecting && waited > 2500)) bootDone();
+      if (!photo.detecting) { bootNote('얼굴을 찾았어요 · 톤은 하얀 빛에서 더 잘 맞아요'); bootDone(); }
+      else if (waited > 2500) bootDone();
     }
     var dt = live.tPrev ? clamp((info.t - live.tPrev) / 1000, 0.001, 0.2) : 0.033;
     live.tPrev = info.t;
@@ -1872,6 +1873,9 @@
   var hair = { state: '', t: 0 };      // 머리카락 모델: '' 아직 안 부름 | 'loading' | 'ready' | 'failed'(없어도 피부와 눈 색으로 잰다)
   var PC_SHOTS = 4, PC_MORE = 8, PC_GAP = 350, HAIR_WAIT = 2500;      // 카메라: 0.35초 간격으로 네 번 재서 평균(재는 동안 결과가 많이 흔들리면 여덟 번까지)
   var toneWhy = '';                    // 사진에서 못 쟀을 때의 까닭('small' 얼굴이 작음, 'gray' 색이 거의 없음)
+  var TONE_AWAY = 2500, TONE_SETTLE = 500;     // 얼굴이 이만큼(ms) 없으면 추천을 지우고 다음 얼굴에서 새로 잰다 / 로딩 화면이 걷히고 이만큼 지난 뒤부터 잰다
+  var WATCH_GAP = 1000, WATCH_DE = 7, WATCH_HITS = 3;      // 잰 뒤에도 1초에 한 번 볼 색을 본다. 잴 때와 이만큼 다른 것이 세 번 이어지면 다시 잰다
+  var bootOutAt = 0, cueTimer = null;  // 로딩 화면이 실제로 걷힌 때(performance.now)
   var toneKeep = null;                 // 카메라에서 지난번에 잰 결과. 다시 쟀을 때 값이 거의 같으면(같은 사람이면) 그대로 써서, 경계에 있는 얼굴의 추천이 오락가락하지 않게 한다
   var Goods = (typeof Shop !== 'undefined' && Shop.LIST.length) ? Shop : Catalog;     // 추천할 상품: 매장 안경테
   /* ── 안경 | 선글라스(12/28) ────────────────────────────────────────────
@@ -1998,7 +2002,7 @@
     if (photo && photo.kind === 'camera') { toneKeep = null; tone.list = []; tone.fw = []; tone.bad = 0; }
     else { tone = null; schedule(); }
   }
-  function toneNew() { hairStart(); return { list: [], fw: [], t: 0, res: null, bad: 0, why: '' }; }
+  function toneNew() { hairStart(); return { list: [], fw: [], t: 0, res: null, bad: 0, why: '', ref: null, refs: [], hits: 0, wt: 0 }; }
   /* '다시 재기': 지난 결과를 버리고 처음부터 잰다 */
   function toneRetry() { toneKeep = null; toneReset(); if (photo && photo.kind !== 'camera') schedule(); }
   /* 여러 번 잰 것을 하나로: 계절의 비중 평균, 잰 색(피부·머리)의 평균 */
@@ -2050,13 +2054,58 @@
     if (toneKeep && !!toneKeep.pc === !!res.pc && Math.abs(res.warm - toneKeep.warm) < same && Math.abs(res.light - toneKeep.light) < same) {
       toneKeep.features = res.features; toneKeep.hair = res.hair; res = toneKeep;
     } else toneKeep = res;
-    tone.res = res; tone.faceW = faceW; tone.list = null; tone.bad = 0; tone.why = ''; recoSig = ''; autoPick = true; renderReco();
+    var was = tone.res;
+    tone.res = res; tone.faceW = faceW; tone.list = null; tone.bad = 0; tone.why = ''; tone.ref = null; tone.refs = []; tone.hits = 0;
+    if (was === res) { renderTone(); return; }               // 지켜보다 다시 쟀는데 같은 결과: 줄과 쓴 테는 그대로 둔다
+    recoSig = ''; autoPick = true; renderReco(); toneCue();
+  }
+  /* 순서가 방금 새로 정해졌다는 것이 보이게, 번호표와 톤 한 줄이 잠깐 커졌다 돌아온다(style.css 의 data-fresh) */
+  function toneCue() {
+    if (!SIMPLE) return;
+    var box = $('hudBottom');
+    box.removeAttribute('data-fresh');
+    void box.offsetWidth;                                      // 이어서 또 불려도 처음부터 다시 움직이게
+    box.setAttribute('data-fresh', '1');
+    clearTimeout(cueTimer);
+    cueTimer = setTimeout(function () { box.removeAttribute('data-fresh'); }, 1500);
+  }
+  /* 두 볼의 평균 색(Lab). 화소 몇백 개만 읽어서 1 ms 쯤이다 */
+  function cheekLab(canvas, geom) {
+    var m = geom.mesh, W = canvas.width, H = canvas.height, ctx = canvas.getContext('2d', { willReadFrequently: true });
+    var r = Math.max(3, Math.round(Math.hypot(geom.faceR.x - geom.faceL.x, geom.faceR.y - geom.faceL.y) * 0.05)), sum = [0, 0, 0], n = 0;
+    [m.cheekA, m.cheekB].forEach(function (c) {
+      var x0 = clamp(Math.round(c.x - r), 0, W - 1), y0 = clamp(Math.round(c.y - r), 0, H - 1), w = Math.min(2 * r, W - x0), hh = Math.min(2 * r, H - y0);
+      if (w < 2 || hh < 2) return;
+      var d = ctx.getImageData(x0, y0, w, hh).data, step = Math.max(1, Math.round(r / 6));
+      for (var y = 0; y < hh; y += step) for (var x = 0; x < w; x += step) { var i = (y * w + x) * 4; sum[0] += d[i]; sum[1] += d[i + 1]; sum[2] += d[i + 2]; n++; }
+    });
+    return n ? Tone.rgbToLab(sum[0] / n, sum[1] / n, sum[2] / n) : null;
+  }
+  /* 톤을 잰 뒤에도 지켜본다: 1초에 한 번 볼 색을 보고, 잰 직후와 한동안 계속 다르면(다른 사람이 앉았거나 빛이 달라졌다) 조용히 다시 잰다.
+     다시 잰 값이 지난번과 비슷하면 화면은 그대로고(tonePublish), 다르면 줄을 다시 세운다. 화면의 결과는 새 결과가 나올 때까지 그대로 둔다 */
+  function toneWatch(canvas, info) {
+    if (!SIMPLE || !tone.res || !tone.refs || info.t - tone.wt < WATCH_GAP) return;
+    tone.wt = info.t;
+    var lab = cheekLab(canvas, photo.geom);
+    if (!lab) return;
+    if (!tone.ref) {                                           // 잰 직후 세 번의 평균이 기준
+      tone.refs.push(lab);
+      if (tone.refs.length >= 3) tone.ref = [0, 1, 2].map(function (i) { return (tone.refs[0][i] + tone.refs[1][i] + tone.refs[2][i]) / 3; });
+      return;
+    }
+    var d = Math.hypot((lab[0] - tone.ref[0]) * 0.6, lab[1] - tone.ref[1], lab[2] - tone.ref[2]);      // 밝기는 고개만 돌려도 달라지므로 덜 센다
+    if (d < WATCH_DE) { tone.hits = 0; return; }
+    if (++tone.hits < WATCH_HITS) return;
+    tone.list = []; tone.fw = []; tone.bad = 0; tone.hits = 0;
   }
   /* 카메라: 0.35초마다 한 번씩 네 번 재서 비중을 평균한다(얼굴 폭도 같이). 한 번 재는 데 시간이 걸려서 장면마다 재지 않는다.
-     카메라가 막 켜진 1초 동안은 밝기와 색을 맞추는 중이라 재지 않는다 */
+     카메라가 막 켜진 1초 동안은 밝기와 색을 맞추는 중이라 재지 않고, 로딩 화면이 덮고 있는 동안에도 재지 않는다.
+     잰 뒤에는 볼 색만 가볍게 지켜보다가 달라지면 다시 잰다(toneWatch). 얼굴이 2.5초 넘게 없으면 추천을 지우고 다음 얼굴에서 새로 잰다(liveFrame) */
   function toneFeed(canvas, info) {
-    if (!tone || !tone.list || info.predicted || !photo.geom.mesh) return;
+    if (!tone || info.predicted || !photo.geom.mesh) return;
     if (live && info.t - live.t0 < 1000) return;
+    if (SIMPLE && !(bootOutAt && performance.now() - bootOutAt >= TONE_SETTLE)) return;      // 로딩 화면 뒤에서 미리 재지 않는다. 화면에 얼굴이 보인 뒤에 재서, 재는 것과 줄이 서는 것이 눈에 보이게 한다
+    if (!tone.list) { toneWatch(canvas, info); return; }
     if (!usePC()) { toneFeedOld(canvas, info); return; }
     if (info.t - tone.t < (tone.bad >= 6 ? 2000 : PC_GAP)) return;                      // 계속 못 재면 2초에 한 번만 다시 해 본다
     if (hair.state === 'loading' && performance.now() - hair.t < HAIR_WAIT) return;     // 머리카락 모델을 잠깐 기다린다(끝내 없으면 피부와 눈 색으로 잰다)
@@ -2289,7 +2338,7 @@
     var p = goodsById(frame.id);
     return p ? (p.short || p.kind || p.brand + ' ' + p.model) : frame.name;
   }
-  function buildRail() {                     // 지금 고른 종류의 테만: 매장 안경테 8종 또는 선글라스 5종
+  function buildRail() {                     // 지금 고른 종류의 테만: 매장 안경테 8종 또는 선글라스 4종
     var rail = $('hudRail');
     rail.textContent = '';
     goodsNow().LIST.forEach(function (p) {
@@ -2779,7 +2828,7 @@
 
   /* ── 새 화면: 카메라로 바로 시작 ───────────────────────────────────────
    * 로딩 화면이 걷히면 곧바로 카메라 화면이다. 예시 얼굴은 화면에 내보내지 않는다.
-   * 로딩 화면은 카메라가 켜져 얼굴을 찾고 어울리는 테까지 고르면 걷는다(liveFrame). 카메라를 못 켜는 것이 확인되면 바로,
+   * 로딩 화면은 카메라가 켜져 얼굴을 찾으면 걷는다(liveFrame. 톤은 걷힌 뒤 얼굴이 보이는 데서 잰다). 카메라를 못 켜는 것이 확인되면 바로,
    * 허용 창에서 오래 머무는 등 늦어지면 9초에 걷고 그다음은 gate 화면이 이어받는다(그 안에 카메라가 켜졌으면 6초 더 기다린다).
    * 걷는 시점은 들어온 지 1.8초 뒤부터. */
   var bootOver = false, bootCap = null;
@@ -2788,9 +2837,9 @@
     if (bootOver) return;
     bootOver = true;
     clearTimeout(bootCap);
-    var el = $('boot'); if (!el) return;
+    var el = $('boot'); if (!el) { bootOutAt = performance.now(); return; }
     var t0 = (window.performance && performance.timing && performance.timing.navigationStart) || Date.now();
-    setTimeout(function () { el.classList.add('out'); el.setAttribute('aria-hidden', 'true'); }, Math.max(0, BOOT_MIN - (Date.now() - t0)));
+    setTimeout(function () { el.classList.add('out'); el.setAttribute('aria-hidden', 'true'); bootOutAt = performance.now(); }, Math.max(0, BOOT_MIN - (Date.now() - t0)));
   }
   function bootNote(text) { var n = $('bootNote'); if (n && !bootOver) n.textContent = text; }
   /* 카메라도 사진도 없을 때(카메라를 켜는 중, 거절됨, 카메라가 없는 곳, 직접 끔) 화면을 덮는 안내. 까닭과 '카메라 켜기', '사진으로 해 보기'만 있다 */

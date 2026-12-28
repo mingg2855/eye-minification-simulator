@@ -1,5 +1,6 @@
 // 새 화면: 카메라를 못 쓰는 경우의 안내 화면, 사진으로 해 보기, 화면을 떠났다 돌아오기 시험.
-// node newui.js [nocam|deny|blocked|play|pending|photo|shortphoto|adjust|away|noface|tonevague|tonefail|tonelight|nohair|nomodule ...]   (아무것도 안 적으면 전부)
+// node newui.js [nocam|deny|blocked|play|pending|photo|shortphoto|adjust|away|noface|tonevague|tonefail|tonelight|nohair|nomodule|toneaway|toneshift ...]   (아무것도 안 적으면 전부)
+// toneaway, toneshift 는 make_video3.py 로 만든 영상을 쓴다(AWAY=, SHIFT= 로 다른 파일을 줄 수 있다. 기본 /tmp/cam/away.mjpeg, /tmp/cam/shift.mjpeg)
 // photo, shortphoto, adjust 는 W=1366 H=768 처럼 창 크기를 주면 그 크기로 본다(기본은 휴대폰 390×800)
 // IMG=<얼굴 사진> 으로 올릴 사진을 정한다(기본: ../dl/testimg/business-person.png). 결과 그림은 out/nu_*.png
 const { chromium } = require('playwright-core');
@@ -62,6 +63,13 @@ const toneBox = page => page.evaluate(() => {
     rows: Array.from(document.querySelectorAll('#toneBody .tone-row')).map(r => ({ name: r.querySelector('.tone-name').textContent, pct: parseInt(r.querySelector('.tone-pct').textContent, 10), top: r.getAttribute('data-top') })) };
 });
 const bootOut = (page, ms) => page.waitForFunction(() => document.getElementById('boot').classList.contains('out'), null, { timeout: ms || 30000 });
+/* 톤은 로딩 화면이 걷힌 뒤 얼굴이 보이는 데서 잰다. 재서 줄을 세울 때까지 기다린다 */
+const ranked = async (page, ms) => { await page.waitForFunction(() => /순서예요$/.test(document.getElementById('hudTone').textContent) && !!document.querySelector('#hudRail em'), null, { timeout: ms || 20000 }); await page.waitForTimeout(300); };
+/* 번호표가 튄 횟수(줄을 새로 세운 횟수)와, 한 번 줄을 세운 뒤에 톤 한 줄이 비거나 '찾는 중'으로 돌아간 횟수를 센다 */
+const countFresh = () => { window.__fresh = 0; window.__blank = 0; document.addEventListener('DOMContentLoaded', () => {
+  const bottom = document.getElementById('hudBottom'), line = document.getElementById('hudTone'); let had = false;
+  new MutationObserver(() => { if (bottom.getAttribute('data-fresh') === '1') window.__fresh++; }).observe(bottom, { attributes: true, attributeFilter: ['data-fresh'] });
+  new MutationObserver(() => { const t = line.textContent; if (/순서예요$/.test(t)) had = true; else if (had) window.__blank++; }).observe(line, { childList: true, subtree: true, characterData: true }); }); };
 async function upload(page) {
   await page.setInputFiles('#fileInput', IMG);
   await page.waitForFunction(() => /내 사진/.test(document.getElementById('photoNow').textContent), null, { timeout: 150000 });
@@ -360,7 +368,7 @@ const cases = {
   async tonevague() {
     const s = await open(FAKE, pcWrap('vague'));
     const page = s.page;
-    await bootOut(page, 120000); await page.waitForTimeout(900);
+    await bootOut(page, 120000); await ranked(page);
     const v = await view(page), c = await toneBox(page);
     ok('뚜렷하지 않음: 계절 이름 없이 고루 어울리는 순서라고 알린다', v.tone === '여러 톤에 걸쳐 있어요고루 어울리는 순서예요' && !/(봄 웜|여름 쿨|가을 웜|겨울 쿨)/.test(v.tone), v.tone);
     ok('뚜렷하지 않음: 그래도 순서를 세우고 1위를 씌운다', /^s\d#1\* s\d#2 s\d#3/.test(v.rail), v.rail);
@@ -400,7 +408,7 @@ const cases = {
     if (/^file:/.test(URL0)) { console.log('건너뜀 nohair: 한 파일판은 모델이 파일 안에 있다'); return; }
     const s = await open(FAKE, null, null, page => page.route('**/hair_segmenter.model.js', r => r.abort()));
     const page = s.page;
-    await bootOut(page, 120000); await page.waitForTimeout(900);
+    await bootOut(page, 120000); await ranked(page);
     const v = await view(page), c = await toneBox(page);
     ok('머리카락 모델 없음: 그래도 톤과 순서가 나온다', /톤에 어울리는 순서예요$|고루 어울리는 순서예요$/.test(v.tone) && /^s\d#1\*/.test(v.rail), v.tone + ' / ' + v.rail);
     ok('머리카락 모델 없음: 피부와 눈 색으로 봤다고 알린다', c.rows.length === 4 && c.dots === 1 && /머리카락은 재지 못해서/.test(c.seen), c.seen);
@@ -411,11 +419,47 @@ const cases = {
     if (/^file:/.test(URL0)) { console.log('건너뜀 nomodule: 한 파일판은 모듈이 파일 안에 있다'); return; }
     const s = await open(FAKE, null, null, page => page.route('**/js/personal-color.js', r => r.abort()));
     const page = s.page;
-    await bootOut(page, 120000); await page.waitForTimeout(900);
+    await bootOut(page, 120000); await ranked(page);
     const v = await view(page), c = await toneBox(page);
     ok('모듈 없음: 예전 규칙으로 톤과 순서가 나온다', /^(봄 웜|여름 쿨|가을 웜|겨울 쿨)톤에 어울리는 순서예요$/.test(v.tone) && /^s\d#1\*/.test(v.rail), v.tone + ' / ' + v.rail);
     ok('모듈 없음: 톤 칸은 비중 막대 없이 이름만', c.rows.length === 0 && /^(봄 웜|여름 쿨|가을 웜|겨울 쿨) · /.test(c.say) && /눈썹/.test(c.seen), c);
     await done(s, 'nomodule');
+  },
+  /* 얼굴이 4초 사라졌다 돌아오는 영상: 2.5초 넘게 얼굴이 없으면 추천(톤 한 줄과 번호표)을 지우고, 돌아오면 새로 재서 다시 세운다 */
+  async toneaway() {
+    const s = await open(FAKE.slice(0, 2).concat('--use-file-for-fake-video-capture=' + (process.env.AWAY || '/tmp/cam/away.mjpeg')), countFresh);
+    const page = s.page;
+    await bootOut(page, 120000); await ranked(page);
+    let v = await view(page);
+    ok('얼굴이 사라짐: 먼저 톤을 재서 줄을 세웠다', /^s\d#1\*/.test(v.rail) && /순서예요$/.test(v.tone), v.rail + ' / ' + v.tone);
+    await page.waitForFunction(() => { const c = document.getElementById('busyChip'); return !c.hidden && /얼굴을 화면 가운데에/.test(c.textContent); }, null, { timeout: 30000 });
+    const t1 = Date.now();
+    v = await view(page);
+    ok('얼굴이 사라짐: 잠깐은 추천을 그대로 둔다', /#1/.test(v.rail) && /순서예요$/.test(v.tone), v.rail);
+    await page.waitForFunction(() => !document.querySelector('#hudRail em') && document.getElementById('hudTone').textContent === '', null, { timeout: 8000 });
+    const gone = Date.now() - t1;
+    ok('얼굴이 사라짐: 2.5초쯤 지나면 톤 한 줄과 번호표를 지운다', gone > 1500 && gone < 3600, gone);
+    await page.waitForFunction(() => /톤을 찾는 중/.test(document.getElementById('hudTone').textContent), null, { timeout: 15000 });
+    await ranked(page);
+    v = await view(page);
+    ok('얼굴이 돌아옴: 새로 재서 줄을 다시 세우고 1위를 씌운다', /^s\d#1\*/.test(v.rail) && /순서예요$/.test(v.tone), v.rail + ' / ' + v.tone);
+    ok('얼굴이 돌아옴: 줄을 다시 세운 것이 보이게 번호표가 한 번 더 튄다', await page.evaluate(() => window.__fresh) === 2, await page.evaluate(() => window.__fresh));
+    await done(s, 'toneaway');
+  },
+  /* 도중에 빛 색이 노랗게 바뀌는 영상: 얼굴이 계속 보여도 볼 색이 달라진 것을 알아채고 조용히 다시 재서, 비중이 달라지면 줄을 다시 세운다 */
+  async toneshift() {
+    const s = await open(FAKE.slice(0, 2).concat('--use-file-for-fake-video-capture=' + (process.env.SHIFT || '/tmp/cam/shift.mjpeg')), countFresh);
+    const page = s.page;
+    await bootOut(page, 120000); await ranked(page);
+    const a = await toneBox(page), key = c => c.rows.map(r => r.name + ' ' + r.pct).join(', ');
+    ok('빛이 바뀜: 처음 잰 결과가 있다', a.rows.length === 4 && await page.evaluate(() => window.__fresh) === 1, key(a));
+    await page.waitForFunction(was => Array.from(document.querySelectorAll('#toneBody .tone-row')).map(r => r.querySelector('.tone-name').textContent + ' ' + parseInt(r.querySelector('.tone-pct').textContent, 10)).join(', ') !== was, key(a), { timeout: 40000 });
+    await page.waitForTimeout(400);
+    const b = await toneBox(page), v = await view(page);
+    ok('빛이 바뀜: 얼굴이 계속 보여도 다시 재서 비중이 달라졌다', b.rows.length === 4 && key(b) !== key(a) && b.rows.reduce((t, r) => t + r.pct, 0) === 100, { 처음: key(a), 뒤: key(b) });
+    ok('빛이 바뀜: 줄을 다시 세우고(번호표가 한 번 더 튄다) 1위를 씌운다', await page.evaluate(() => window.__fresh) === 2 && /^s\d#1\*/.test(v.rail), v.rail);
+    ok('빛이 바뀜: 다시 재는 동안에도 앞 결과를 지우지 않았다', await page.evaluate(() => window.__blank) === 0, await page.evaluate(() => window.__blank));
+    await done(s, 'toneshift');
   }
 };
 

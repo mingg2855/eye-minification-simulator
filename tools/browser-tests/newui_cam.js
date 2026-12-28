@@ -30,7 +30,11 @@ const { chromium } = require('playwright-core');
   });
   // 로딩 화면이 걷힌 때를 적어 둔다(들어온 때부터 잰 밀리초)
   await page.addInitScript(() => { document.addEventListener('DOMContentLoaded', () => { const b = document.getElementById('boot'); if (!b) return;
-    new MutationObserver(() => { if (b.classList.contains('out') && !window.__bootOutAt) window.__bootOutAt = performance.now(); }).observe(b, { attributes: true, attributeFilter: ['class'] });
+    new MutationObserver(() => { if (b.classList.contains('out') && !window.__bootOutAt) { window.__bootOutAt = performance.now();
+      window.__atBootOut = { tone: document.getElementById('hudTone').textContent, ranked: !!document.querySelector('#hudRail em') }; } }).observe(b, { attributes: true, attributeFilter: ['class'] });
+    const rail = document.getElementById('hudRail'), bottom = document.getElementById('hudBottom'); window.__fresh = 0;      // 줄에 번호표가 처음 붙은 때와, 번호표가 튄 횟수
+    new MutationObserver(() => { if (!window.__rankAt && rail.querySelector('em')) window.__rankAt = performance.now(); }).observe(rail, { childList: true, subtree: true });
+    new MutationObserver(() => { if (bottom.getAttribute('data-fresh') === '1') window.__fresh++; }).observe(bottom, { attributes: true, attributeFilter: ['data-fresh'] });
     const n = document.getElementById('bootNote'); window.__bootNotes = [];                    // 로딩 화면 아래 한 줄이 바뀔 때마다 적어 둔다
     new MutationObserver(() => { window.__bootNotes.push(n.textContent); }).observe(n, { childList: true, characterData: true, subtree: true }); }); });
   const t0 = Date.now();
@@ -49,11 +53,20 @@ const { chromium } = require('playwright-core');
   ok('로딩 화면(브랜드 화면)은 적어도 5초 동안 보인다', bootAt >= 4900, Math.round(bootAt));
   v = await view();
   ok('로딩 화면이 걷히면 바로 카메라 화면', v.live && !v.gate && !v.sample, v);
+  // 톤은 로딩 화면 뒤에서 미리 재지 않는다: 화면이 걷힐 때는 아직 번호표가 없고, 얼굴이 보인 뒤에 재서 줄을 세운다
+  const atOut = await page.evaluate(() => window.__atBootOut);
+  ok('로딩 화면이 걷힐 때는 아직 줄을 세우지 않았다(재는 중이라고만 알린다)', atOut && !atOut.ranked && /톤을 찾는 중/.test(atOut.tone) && /하얀 빛/.test(atOut.tone), atOut);
+  await page.waitForFunction(() => !!document.querySelector('#hudRail em'), null, { timeout: 20000 });
+  await page.waitForTimeout(700);
+  const rankGap = await page.evaluate(() => Math.round(window.__rankAt - window.__bootOutAt));
+  ok('얼굴이 보인 뒤 1~4초 사이에 톤을 재서 줄을 세운다', rankGap >= 900 && rankGap <= 4000, rankGap);
+  ok('줄을 세울 때 번호표와 톤 한 줄이 튄다(방금 정해졌다는 표시)', await page.evaluate(() => window.__fresh) === 1, await page.evaluate(() => window.__fresh));
+  v = await view();
   // 어울리는 톤(퍼스널컬러 모듈): 계절 이름을 말하거나, 1순위가 35% 아래면 이름을 말하지 않는다
   const SEASON = '(봄 웜|여름 쿨|가을 웜|겨울 쿨)', toneSure = new RegExp('^' + SEASON + '톤에 어울리는 순서예요$'), toneVague = /^여러 톤에 걸쳐 있어요고루 어울리는 순서예요$/;
-  ok('얼굴을 이미 찾았고 어울리는 순서로 줄을 세웠다', !v.chip && /#1/.test(v.rail) && (toneSure.test(v.tone) || toneVague.test(v.tone)), v.rail + ' / ' + v.tone);
+  ok('얼굴을 찾았고 어울리는 순서로 줄을 세웠다', !v.chip && /#1/.test(v.rail) && (toneSure.test(v.tone) || toneVague.test(v.tone)), v.rail + ' / ' + v.tone);
   const bootNotes = await page.evaluate(() => window.__bootNotes || []);
-  ok('로딩 화면에서 톤을 찾는 동안 하얀 빛 안내를 보여 줬다', bootNotes.some(t => /톤을 찾고 있어요/.test(t) && /하얀 빛/.test(t)), bootNotes);
+  ok('로딩 화면에서 얼굴을 찾으면 하얀 빛 안내를 보여 줬다', bootNotes.some(t => /얼굴을 찾았어요/.test(t) && /하얀 빛/.test(t)), bootNotes);
   ok('1위 테를 씌워 놓았다', /^s\d#1\*/.test(v.rail), v.rail);
   ok('줄 아래에는 간단한 이름 하나만(제품명·가격·까닭 없음)', NAMES.includes(v.label) && v.labelAll === v.label, v.labelAll);
   ok('줄의 단추 이름에도 제품명·가격이 없다', !/[A-Z]{3}|원|\d{2}/.test(v.titles) && NAMES.every(n => v.titles.includes(n)), v.titles);
@@ -172,8 +185,8 @@ const { chromium } = require('playwright-core');
   v = await view();
   ok('카메라 켜기를 누르면 다시 카메라 화면', v.live && !v.gate, v.rail);
 
-  // ── 안경 | 선글라스(12/28): 안경테 줄 위의 두 단추. 선글라스를 누르면 줄이 선글라스 5종으로 바뀌고 렌즈 안쪽이 어두워진다. 테는 그대로 줄에서 고른다
-  const SUN = ['오벌 뿔테', '캣아이 뿔테', '무테 메탈', '고글형', '투브릿지'];
+  // ── 안경 | 선글라스(12/28): 안경테 줄 위의 두 단추. 선글라스를 누르면 줄이 선글라스 4종으로 바뀌고 렌즈 안쪽이 어두워진다. 테는 그대로 줄에서 고른다
+  const SUN = ['오벌 뿔테', '캣아이 뿔테', '무테 메탈', '투브릿지'];
   const wv = () => page.evaluate(() => {
     const $ = id => document.getElementById(id), vis = el => !!el && !el.hidden && el.getClientRects().length > 0;
     const box = el => { const r = el.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height), cx: Math.round(r.left + r.width / 2), cy: Math.round(r.top + r.height / 2) }; };
@@ -209,10 +222,10 @@ const { chromium } = require('playwright-core');
   await page.click('#wearTabs [data-wear="sun"]'); await page.waitForTimeout(900);
   await face();
   w = await wv(); v = await view();
-  ok('선글라스를 누르면 줄이 선글라스 5종으로 바뀐다', w.wear === 'sun' && w.tabs === '안경 선글라스*' && /^(g\d(#\d)?\*?( |$)){5}$/.test(v.rail) && w.railName === '선글라스', v.rail);
+  ok('선글라스를 누르면 줄이 선글라스 4종으로 바뀐다(고글형은 없다)', w.wear === 'sun' && w.tabs === '안경 선글라스*' && /^(g\d(#\d)?\*?( |$)){4}$/.test(v.rail) && !/g4/.test(v.rail) && w.railName === '선글라스', v.rail);
   ok('선글라스도 어울리는 순서로 세우고 1위를 씌운다', /^g\d#1\*/.test(v.rail), v.rail);
   ok('줄 아래에는 간단한 이름과 렌즈 색', SUN.some(n => v.label.indexOf(n + ' · ') === 0) && / 렌즈$/.test(v.label) && v.labelAll === v.label, v.label);
-  ok('줄의 그림은 다섯 장 모두 그려져 있다', w.pics.length === 5 && w.pics.every(n => n > 2000), w.pics);
+  ok('줄의 그림은 네 장 모두 그려져 있다', w.pics.length === 4 && w.pics.every(n => n > 2000), w.pics);
   ok('찍기 단추 오른쪽에 렌즈 색 단추가 생긴다', !!w.sun && w.sun.x >= w.shot.x + w.shot.w - 2 && Math.abs(w.sun.cy - w.shot.cy) < 24 && /렌즈 색/.test(w.sunText), { sun: w.sun, shot: w.shot });
   ok('도수는 선글라스에도 그대로 적용된다(결과 한 줄이 있다)', /^눈이 \d+\.\d% 작아 보여요$/.test(v.line), v.line + ' / 안경일 때 ' + glassesLine);
   await page.click('#hudRail [data-id="g1"]'); await page.waitForTimeout(600); await face();

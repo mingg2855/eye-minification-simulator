@@ -14,7 +14,9 @@ const { chromium } = require('playwright-core');
   page.on('pageerror', e => logs.push('[pageerror] ' + e.message + ' ' + (e.stack || '').split('\n').slice(0, 4).join(' | ')));
   page.on('console', m => { if (m.type() === 'error' && !/404|XNNPACK|TensorFlow Lite/.test(m.text())) logs.push('[console] ' + m.text()); });
   const shot = async name => { await page.screenshot({ path: 'out/nus_' + tag + '_' + name + '.png' }); };
-  const boot = async () => { await page.waitForFunction(() => document.getElementById('boot').classList.contains('out'), null, { timeout: 120000 }); await page.waitForTimeout(1500); };
+  const boot = async () => { await page.waitForFunction(() => document.getElementById('boot').classList.contains('out'), null, { timeout: 120000 });
+    await page.waitForFunction(() => !!document.querySelector('#hudRail em'), null, { timeout: 20000 }).catch(() => {});      // 톤은 로딩 화면이 걷힌 뒤에 잰다. 줄이 설 때까지 기다린다
+    await page.waitForTimeout(700); };
   const sig = () => page.evaluate(() => { const c = document.getElementById('cvAfter'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let hsh = 0; for (let i = 0; i < d.length; i += 97) hsh = (hsh * 31 + d[i]) >>> 0; return hsh; });
   const panel = () => page.evaluate(() => {
     const $ = id => document.getElementById(id), vis = el => !!el && !el.hidden && el.getClientRects().length > 0, box = el => { const b = el.getBoundingClientRect(); return { y: Math.round(b.top), h: Math.round(b.height), w: Math.round(b.width) }; };
@@ -109,7 +111,7 @@ const { chromium } = require('playwright-core');
   ok('틀린 비밀번호로는 안 열린다', a.lock && !a.body && /달라요/.test(a.msg), a.msg);
   await page.fill('#adminPw', '0000'); await page.press('#adminPw', 'Enter'); await page.waitForTimeout(300);
   a = await admin();
-  ok('0000 을 넣으면 열리고 안경테 8종과 선글라스 5종이 나온다', !a.lock && a.body && a.items === 13 && a.rows.map(r => r.split(':')[0]).join() === 's1,s2,s3,s4,s5,s6,s7,s8,g1,g2,g3,g4,g5', a.rows);
+  ok('0000 을 넣으면 열리고 안경테 8종과 선글라스 4종이 나온다', !a.lock && a.body && a.items === 12 && a.rows.map(r => r.split(':')[0]).join() === 's1,s2,s3,s4,s5,s6,s7,s8,g1,g2,g3,g5', a.rows);
   await shot('2admin');
   const row = '#adminList [data-id="' + id + '"] ';
   await page.fill(row + '[data-k="name"]', '시험 안경 A-100'); await page.dispatchEvent(row + '[data-k="name"]', 'change');
