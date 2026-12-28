@@ -1,6 +1,6 @@
-/* sun.js — 선글라스 5종 (12/28)
+/* sun.js — 선글라스 4종 (12/28)
  *
- * 직접 고른 다섯 가지 모양이다. 쇼핑몰 제품 사진은 쓰지 않고, 모양만 참고해서 frames.js·render.js 의 선 그림으로 새로 그렸다.
+ * 직접 고른 모양 네 가지다(처음에는 고글형까지 다섯이었는데 같은 날 뺐다. 번호 g4 는 비어 있다). 쇼핑몰 제품 사진은 쓰지 않고, 모양만 참고해서 frames.js·render.js 의 선 그림으로 새로 그렸다.
  * 그래서 특정 제품이 아니다: 치수(A 렌즈 가로, B 렌즈 세로, DBL 브리지, total 테 전체 폭)는 그런 모양의 선글라스에서 흔한 값으로 어림했고(est),
  * 제품명과 가격은 비어 있다(더보기의 관리자 칸에서 넣을 수 있다).
  *   short : 고르는 줄 아래에 보이는 간단한 이름
@@ -29,11 +29,6 @@
       rim: { type: 'none', w: 0 }, bridge: 'metal',
       shape: { nTop: 6.0, nBot: 5.0, taper: 0.07 },
       lens: { tint: 'green', dens: 30 } },
-    { id: 'g4', model: '고글형 · 랩어라운드 쉴드', kind: '선글라스', short: '고글형', price: null,
-      A: 61, B: 37, DBL: 14, total: 148, est: true, color: 'gray', templeH: 6.0, bridgeH: 15,
-      rim: { type: 'acetate', w: 0.9, prof: { ear: 3.6, nose: 1.4, top: 4.8, bot: 0 } }, bridge: 'solid',
-      shape: { nTop: 3.0, nBot: 2.2, taper: 0.24, upsweep: 0.05 },
-      lens: { tint: 'blue', dens: 78, mirror: 'blue' } },
     { id: 'g5', model: '클래식 투브릿지 · 보잉 메탈', kind: '선글라스', short: '투브릿지', price: null,
       A: 53, B: 48, DBL: 20, total: 138, est: true, color: 'silver',
       rim: { type: 'metal', w: 1.3 }, bridge: 'metal', bar: true,
@@ -51,5 +46,5 @@
   }
   LIST.forEach(function (p) { p.brand = ''; Frames.register(frameOf(p)); });
   function byId(id) { for (var i = 0; i < LIST.length; i++) if (LIST[i].id === id) return LIST[i]; return null; }
-  return { LIST: LIST, byId: byId, SOURCE: '모양을 참고해 새로 그린 선글라스 5종 (2026-12-28)' };
+  return { LIST: LIST, byId: byId, SOURCE: '모양을 참고해 새로 그린 선글라스 4종 (2026-12-28)' };
 });

@@ -1043,3 +1043,10 @@ html:not([data-ui="simple"]) #sunCard { display: none; }
 .sun-dens output { font-variant-numeric: tabular-nums; color: var(--ink); }
 .sun-dens input { grid-column: 1 / -1; }
 .sun-card .fine { margin-top: 6px; }
+
+/* 톤을 재서 줄을 새로 세웠을 때(12/28): 번호표와 톤 한 줄이 잠깐 커졌다 돌아온다. 순서가 방금 정해졌다는 것이 눈에 보이게 */
+@keyframes rank-pop { 0% { transform: scale(0.3); opacity: 0; } 55% { transform: scale(1.4); opacity: 1; } 100% { transform: scale(1); opacity: 1; } }
+@keyframes tone-in { 0% { opacity: 0; transform: translateY(6px); } 100% { opacity: 1; transform: none; } }
+.hud-bottom[data-fresh="1"] .rail-btn em { animation: rank-pop 0.55s ease-out both; }
+.hud-bottom[data-fresh="1"] #hudTone .tone-go { animation: tone-in 0.45s ease-out both; }
+@media (prefers-reduced-motion: reduce) { .hud-bottom[data-fresh="1"] .rail-btn em, .hud-bottom[data-fresh="1"] #hudTone .tone-go { animation: none; } }
