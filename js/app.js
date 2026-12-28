@@ -1907,14 +1907,14 @@
     sunDrag = !!dragging;                    // 농도 막대를 끄는 동안에는 고르는 줄의 그림을 다시 그리지 않는다(손을 떼면 그린다)
     railSync(); schedule();
   }
-  /* 선글라스 그림 한 장(고르는 줄·찍은 뒤 화면). 사진이 없어서 그 자리에서 그린다 */
+  /* 선글라스 그림 한 장(고르는 줄·찍은 뒤 화면): 오려 낸 테에 그 렌즈 색을 입혀 제품 사진과 같은 바탕색·같은 크기로 그린다 */
   function sunDraw(p, lens) {
     var c = document.createElement('canvas');
     c.width = 380; c.height = 230;
-    try { Render.drawThumb(c, Frames.byId(p.id), p.color, { bg: '#ECEEE9', pad: 30, shadow: true, tint: lens }); return c.toDataURL('image/png'); }
+    try { Render.drawThumb(c, Frames.byId(p.id), p.color, { bg: p.bg || '#ECEEE9', pad: 30, span: p.span || 0, mid: p.mid || 0, shadow: true, tint: lens }); return c.toDataURL('image/png'); }
     catch (e) { return ''; }
   }
-  /* 지금 쓴 선글라스의 그림: 렌즈를 바꿨으면 그 렌즈로 다시 그린 것. 관리자 칸에서 넣은 사진이 있으면 그 사진 */
+  /* 지금 쓴 선글라스의 그림: 처음 렌즈면 제품 사진, 렌즈를 바꿨으면 그 렌즈로 다시 그린 것. 관리자 칸에서 넣은 사진이 있으면 그 사진 */
   function sunPic(p, lens) {
     var o = shopInfo[p.id];
     if (o && typeof o.photo === 'string' && o.photo.indexOf('data:image/') === 0) return o.photo;
@@ -1976,12 +1976,21 @@
     recoRows = null; recoSig = '';
     renderReco();
   }
-  /* 선글라스는 사진이 없어서, 고르는 줄과 찍은 뒤 화면에 보일 그림을 그 자리에서 그려 둔다 */
+  /* 고르는 줄과 찍은 뒤 화면에는 선글라스의 제품 사진(sun.js 의 thumb)을 보여 준다. 사진이 없는 것만 그 자리에서 그려 둔다 */
   function sunThumbs() {
     if (!SunGoods) return;
-    SunGoods.LIST.forEach(function (p) { p.thumb = sunDraw(p, Render.tintOf(p.lens.tint, p.lens.dens / 100, p.lens.mirror)); });
+    SunGoods.LIST.forEach(function (p) {
+      if (p.thumb && !p.drawn) return;
+      p.thumb = sunDraw(p, Render.tintOf(p.lens.tint, p.lens.dens / 100, p.lens.mirror)); p.drawn = true;
+    });
   }
   if (typeof Shop !== 'undefined') Shop.onTex = function () { schedule(); };          // 오려 낸 테 그림이 풀리면 다시 그린다
+  if (SunGoods) SunGoods.onTex = function () {                                       // 선글라스도 같다. 렌즈 색을 바꿔 그려 둔 그림도 다시 그린다
+    picMemo = { key: '', url: '' };
+    sunThumbs();
+    if (wear === 'sun' && $('hudRail').children.length) { railPics(); sunSync(); }
+    schedule();
+  };
   function wantTone() { return SIMPLE || toneAsked; }                // 새 화면에서는 묻지 않고 늘 잰다
   function toneReset() { tone = null; recoSig = ''; clearTimeout(rankTimer); rankTimer = null; if (wantTone()) renderReco(); }
   function median(list) { var a = list.slice().sort(function (x, y) { return x - y; }); return a.length ? a[a.length >> 1] : 0; }
@@ -2417,7 +2426,7 @@
     if (info.photo) pic.setAttribute('src', info.photo);
     setHidden(pic, !info.photo);
     $('shotName').textContent = info.name;
-    var kind = p ? simpleName(frame) + ' · 크기 ' + (p.est ? '약 ' : '') + p.A + '□' + p.DBL : (frame.note || '');     // 치수가 적혀 있지 않아 어림한 테는 '약'
+    var kind = p ? simpleName(frame) + ' · 크기 ' + (p.est ? '약 ' + Math.round(p.A) + '□' + Math.round(p.DBL) : p.A + '□' + p.DBL) : (frame.note || '');     // 치수가 적혀 있지 않아 어림한 테는 '약'을 붙이고 1 mm 단위로
     var rank = p ? $('hudRail').querySelector('[data-id="' + p.id + '"] em') : null, res = tone && tone.res, pick = $('shotTone');
     pick.textContent = rank && rank.textContent ? (res && !(res.pc && res.unsure) ? res.name + ' 톤 ' : '') + '추천 ' + rank.textContent + '위' : '';
     setHidden(pick, !pick.textContent);
