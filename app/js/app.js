@@ -38,7 +38,7 @@
 
   var state = clone(DEFAULTS);
   var photo = null;                    // { canvas, geom, kind('sample'|'user'|'camera'), irisMmPerPx, guess, detecting, flip }
-  var framePicked = false;             // 이번에 들어와서 안경테를 직접 골랐는지(고른 뒤로는 추천이 테를 바꾸지 않는다)
+  var wearPicked = {};                 // 이번에 들어와서 안경테를 직접 골랐는지, 종류(안경·선글라스)마다(고른 뒤로는 추천이 테를 바꾸지 않는다)
   var camAuto = false, camResume = false, camBlocked = false, camFailed = false;   // 시작하자마자 켜려는 중 / 화면을 떠나 꺼져서 돌아오면 다시 켤지 / 카메라를 내주지 않는 곳 / 켜다가 실패
   var statusNow = '';                  // 지금 띄운 안내 문구(카메라를 못 켰을 때의 화면에도 쓴다)
   var live = null, camStarting = false; // 카메라가 켜져 있는 동안 { prev, crop, follow, key, seen, lastDom, tPrev, said }
@@ -532,7 +532,7 @@
     });
     var temples = { L: g.templeL, R: g.templeR };
     Render.drawGlasses(actx, sim.layout, state.frameColor, {
-      temples: temples, shadow: true, edgeBand: state.opts.edgeBand,
+      temples: temples, shadow: true, edgeBand: state.opts.edgeBand, tint: lensNow(),
       fx: { L: { et: sim.eyes.L.et }, R: { et: sim.eyes.R.et } }
     });
     if (state.opts.beforeFrame) {
@@ -1405,7 +1405,7 @@
     var innerW = W - 2 * M - 2 * pad;
     var pw = stacked ? innerW : Math.round((innerW - gap) / 2), ph = Math.round(pw * crop.h / crop.w);
     var photosH = stacked ? ph * 2 + gap : ph;
-    var goods = SIMPLE ? Goods.byId(sim.frame.id) : null, ginfo = goods ? infoOf(goods) : null, extra = ginfo ? 48 : 0;   // 새 화면: 제품명·가격 한 줄이 더 들어간다
+    var goods = SIMPLE ? goodsById(sim.frame.id) : null, ginfo = goods ? infoOf(goods) : null, extra = ginfo ? 48 : 0;   // 새 화면: 제품명·가격 한 줄이 더 들어간다
     var printY = 212, printH = pad + photosH + capH, H = printY + printH + 196 + extra;
     var cv = document.createElement('canvas');
     cv.width = W; cv.height = H;
@@ -1858,6 +1858,109 @@
   var toneWhy = '';                    // 사진에서 못 쟀을 때의 까닭('small' 얼굴이 작음, 'gray' 색이 거의 없음)
   var toneKeep = null;                 // 카메라에서 지난번에 잰 결과. 다시 쟀을 때 값이 거의 같으면(같은 사람이면) 그대로 써서, 경계에 있는 얼굴의 추천이 오락가락하지 않게 한다
   var Goods = (typeof Shop !== 'undefined' && Shop.LIST.length) ? Shop : Catalog;     // 추천할 상품: 매장 안경테
+  /* ── 안경 | 선글라스(12/28) ────────────────────────────────────────────
+     안경테 줄 위의 두 단추로 종류를 고른다. 고르면 줄이 그 종류의 테로 바뀌고, 테는 그대로 옆으로 밀어서 고른다.
+     종류마다 마지막에 쓴 테를 기억했다가 돌아오면 다시 씌운다. 다시 열면 늘 안경에서 시작한다(종류와 렌즈 색은 저장하지 않는다).
+     선글라스도 도수는 그대로 적용된다(도수 선글라스): 렌즈 안쪽은 똑같이 줄여 그리고 그 위에 렌즈 색을 곱한다(render.js 의 tintOf).
+     렌즈는 테마다 처음 들어 있는 것이 있고(sun.js 의 lens), 찍기 단추 오른쪽의 "렌즈 색" 단추나 더보기의 "선글라스 렌즈" 칸에서 색과 농도를 바꾼다.
+     다른 테를 고르면 그 테에 처음 들어 있는 렌즈로 돌아간다. */
+  var SunGoods = (SIMPLE && typeof Sun !== 'undefined' && Sun.LIST.length) ? Sun : null;
+  var wear = 'glasses', wearPick = {};                       // 지금 고른 종류, 종류마다 마지막에 쓴 테
+  var SUN_KEYS = ['smoke', 'brown', 'green'], SUN_SWATCH = 0.6, sunKey = '', sunDens = 0, lensMemo = null;     // sunKey '' · sunDens 0 = 그 테에 처음 들어 있는 렌즈
+  var sunDrag = false, picMemo = { key: '', url: '' };
+  function goodsNow() { return wear === 'sun' && SunGoods ? SunGoods : Goods; }
+  function goodsById(id) { return Goods.byId(id) || (SunGoods ? SunGoods.byId(id) : null); }
+  /* 지금 그릴 선글라스 렌즈(안경이면 null). 색을 바꾼 렌즈는 미러 없이 그 색만 */
+  function lensNow() {
+    if (wear !== 'sun') return null;
+    var def = Frames.byId(state.frameId).lens;
+    if (!def) return null;
+    var key = sunKey || def.tint, dens = sunDens || def.dens, mirror = sunKey ? '' : (def.mirror || ''), sig = key + '|' + dens + '|' + mirror;
+    if (!lensMemo || lensMemo.sig !== sig) lensMemo = { sig: sig, t: Render.tintOf(key, dens / 100, mirror) };
+    return lensMemo.t;
+  }
+  function swatchOf(key, mirror) { return mirror === 'blue' ? '#3D6FD8' : Render.tintOf(key, SUN_SWATCH).css; }     // 색 점은 농도 60%일 때의 색으로(진하면 다 검게 보인다)
+  function sunSet(key, dens, dragging) {
+    if (wear !== 'sun') return;
+    if (key != null) { sunKey = SUN_KEYS.indexOf(key) >= 0 ? key : ''; if (!sunKey) sunDens = 0; }      // 처음 렌즈로 돌아가면 농도도 처음 값으로
+    if (dens != null) sunDens = clamp(Math.round(dens / 5) * 5, 20, 90);
+    sunDrag = !!dragging;                    // 농도 막대를 끄는 동안에는 고르는 줄의 그림을 다시 그리지 않는다(손을 떼면 그린다)
+    railSync(); schedule();
+  }
+  /* 선글라스 그림 한 장(고르는 줄·찍은 뒤 화면). 사진이 없어서 그 자리에서 그린다 */
+  function sunDraw(p, lens) {
+    var c = document.createElement('canvas');
+    c.width = 380; c.height = 230;
+    try { Render.drawThumb(c, Frames.byId(p.id), p.color, { bg: '#ECEEE9', pad: 30, shadow: true, tint: lens }); return c.toDataURL('image/png'); }
+    catch (e) { return ''; }
+  }
+  /* 지금 쓴 선글라스의 그림: 렌즈를 바꿨으면 그 렌즈로 다시 그린 것. 관리자 칸에서 넣은 사진이 있으면 그 사진 */
+  function sunPic(p, lens) {
+    var o = shopInfo[p.id];
+    if (o && typeof o.photo === 'string' && o.photo.indexOf('data:image/') === 0) return o.photo;
+    if (!sunKey && !sunDens) return p.thumb || '';
+    var key = p.id + '|' + lens.key + '|' + Math.round(lens.dens * 100) + '|' + lens.mirror;
+    if (picMemo.key !== key) picMemo = { key: key, url: sunDraw(p, lens) || p.thumb || '' };
+    return picMemo.url;
+  }
+  function sunNext() {                       // 처음 렌즈 → 스모크 → 브라운 → 그린 → 처음 렌즈. 처음 렌즈와 똑같은 색은 건너뛴다
+    var def = Frames.byId(state.frameId).lens || {};
+    var keys = [''].concat(SUN_KEYS.filter(function (k) { return k !== def.tint || def.mirror; }));
+    sunSet(keys[(keys.indexOf(sunKey) + 1) % keys.length]);
+  }
+  function sunSync() {
+    if (!SIMPLE) return;
+    var t = lensNow(), on = !!t, b = $('hudSun');
+    setHidden(b, !on); setHidden($('sunCard'), !on);
+    if (!on) return;
+    var def = Frames.byId(state.frameId).lens, pct = Math.round(t.dens * 100);
+    b.style.setProperty('--sun', swatchOf(t.key, t.mirror));
+    b.setAttribute('aria-label', '렌즈 색 바꾸기. 지금 ' + t.name);
+    $('sunNow').textContent = t.name + ' ' + pct + '%';
+    Array.prototype.forEach.call($('sunPicks').children, function (c) {
+      var k = c.getAttribute('data-tint');
+      c.setAttribute('aria-pressed', String(k === sunKey));
+      c.querySelector('i').style.setProperty('--c', k ? swatchOf(k, '') : swatchOf(def.tint, def.mirror));
+      if (!k) c.querySelector('span').textContent = '처음 렌즈';
+    });
+    var range = $('sunDens');
+    if (+range.value !== pct) range.value = String(pct);
+    $('sunDensOut').textContent = pct + '%';
+    paintRange(range);
+    if (sunDrag) return;
+    Array.prototype.forEach.call($('hudRail').children, function (rb) {      // 고른 테의 그림은 지금 렌즈 색으로, 나머지는 처음 그림으로
+      var p = SunGoods.byId(rb.getAttribute('data-id')), im = rb.querySelector('img');
+      if (!p || !im) return;
+      var src = p.id === state.frameId ? sunPic(p, t) : infoOf(p).photo;
+      if (src && im.getAttribute('src') !== src) im.setAttribute('src', src);
+    });
+  }
+  function wearSync() {
+    if (!SIMPLE) return;
+    var tabs = $('wearTabs');
+    setHidden(tabs, !SunGoods);
+    document.documentElement.setAttribute('data-wear', wear);
+    Array.prototype.forEach.call(tabs.children, function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-wear') === wear)); });
+    $('hudRail').setAttribute('aria-label', wear === 'sun' ? '선글라스' : '매장 안경테');
+    sunSync();
+  }
+  function setWear(w) {
+    if (!SunGoods || (w !== 'sun' && w !== 'glasses') || w === wear) return;
+    wearPick[wear] = state.frameId;
+    wear = w;
+    buildRail();
+    var id = wearPick[w] && goodsNow().byId(wearPick[w]) ? wearPick[w] : goodsNow().LIST[0].id;
+    pickFrame(id, goodsById(id).color);
+    wearSync();
+    autoPick = !wearPicked[w];              // 이 종류에서 아직 직접 고르지 않았으면 어울리는 1위를 씌운다
+    recoRows = null; recoSig = '';
+    renderReco();
+  }
+  /* 선글라스는 사진이 없어서, 고르는 줄과 찍은 뒤 화면에 보일 그림을 그 자리에서 그려 둔다 */
+  function sunThumbs() {
+    if (!SunGoods) return;
+    SunGoods.LIST.forEach(function (p) { p.thumb = sunDraw(p, Render.tintOf(p.lens.tint, p.lens.dens / 100, p.lens.mirror)); });
+  }
   if (typeof Shop !== 'undefined') Shop.onTex = function () { schedule(); };          // 오려 낸 테 그림이 풀리면 다시 그린다
   function wantTone() { return SIMPLE || toneAsked; }                // 새 화면에서는 묻지 않고 늘 잰다
   function toneReset() { tone = null; recoSig = ''; clearTimeout(rankTimer); rankTimer = null; if (wantTone()) renderReco(); }
@@ -1973,7 +2076,7 @@
   }
   function recoCompute() {
     var g = photo.geom, faceW = (tone && tone.faceW) || faceWidthMm(), se = meanSE(), st = S();
-    var items = Goods.LIST.map(function (p) {
+    var items = goodsNow().LIST.map(function (p) {
       var et = null;
       if (Math.abs(se) >= 0.75) {
         var s2 = {}, k;
@@ -1987,14 +2090,14 @@
     var ctx = { season: tone.res.key, faceW: faceW, se: se }, mix = tone.res.pc ? tone.res.mix : null;
     if (mix) ctx.colorScore = function (c) { return PC.frameScore(mix, c); };
     Tone.rank(items, ctx).forEach(function (r) {
-      var c = Goods.byId(r.id).color;
+      var c = goodsById(r.id).color;
       seen[c] = (seen[c] || 0) + 1;
       if (seen[c] <= 4 && out.length < 10) out.push(r);
     });
     return out;
   }
   function recoSigNow() {
-    return SIMPLE ? [tone.res.key, JSON.stringify(state.rx), state.opts.bevel].join('|')       // 카메라에서 얼굴 폭 어림이 조금씩 흔들려도 줄 순서는 그대로 둔다
+    return SIMPLE ? [tone.res.key, JSON.stringify(state.rx), state.opts.bevel, wear].join('|')       // 카메라에서 얼굴 폭 어림이 조금씩 흔들려도 줄 순서는 그대로 둔다
       : [tone.res.key, state.lensKey, JSON.stringify(state.rx), vdNow(), Math.round(faceWidthMm() / 2), state.opts.bevel].join('|');
   }
   function recoMaybe() {
@@ -2076,7 +2179,7 @@
     });
     Array.prototype.forEach.call(rail.children, function (b) { if (order.indexOf(b) < 0) order.push(b); });
     if (!order.every(function (b, i) { return rail.children[i] === b; })) order.forEach(function (b) { rail.appendChild(b); });
-    var top = autoPick && !framePicked && recoRows.length ? Goods.byId(recoRows[0].id) : null;
+    var top = autoPick && !wearPicked[wear] && recoRows.length ? goodsById(recoRows[0].id) : null;
     autoPick = false;
     if (top && top.id !== state.frameId) pickFrame(top.id, top.color);       // 줄 표시(railSync)까지 같이 고친다
     else railSync();
@@ -2158,6 +2261,7 @@
 
   /* ── 안경 고르기(아래에서 옆으로 넘기는 줄) ─────────────────────────── */
   function pickFrame(id, color) {
+    if (id !== state.frameId) { sunKey = ''; sunDens = 0; }      // 다른 테를 고르면 그 테에 처음 들어 있는 렌즈부터
     state.frameId = id;
     var f = Frames.byId(id);
     state.frameColor = color && f.colors.indexOf(color) >= 0 ? color : (f.colors.indexOf(state.frameColor) >= 0 ? state.frameColor : f.colors[0]);
@@ -2166,12 +2270,13 @@
   }
   /* 새 화면에서 안경테를 부르는 이름: 제품명과 가격 대신 간단한 이름 하나(12/28). 매장 안경테가 아니면 원래 이름 */
   function simpleName(frame) {
-    var p = Goods.byId(frame.id);
+    var p = goodsById(frame.id);
     return p ? (p.short || p.kind || p.brand + ' ' + p.model) : frame.name;
   }
-  function buildRail() {                     // 매장 안경테만
+  function buildRail() {                     // 지금 고른 종류의 테만: 매장 안경테 8종 또는 선글라스 5종
     var rail = $('hudRail');
-    Goods.LIST.forEach(function (p) {
+    rail.textContent = '';
+    goodsNow().LIST.forEach(function (p) {
       var name = p.short || p.kind || p.brand + ' ' + p.model;
       var photoSrc = infoOf(p).photo;
       var pic = photoSrc ? h('img', { src: photoSrc, alt: '' }) : h('canvas', { width: '132', height: '66' });
@@ -2192,7 +2297,9 @@
       b.setAttribute('aria-pressed', String(on));
       if (on) onBtn = b;
     });
-    $('hudLabel').textContent = simpleName(frame);       // 줄 아래에는 간단한 이름 하나만. 추천 순위는 그림 위의 숫자로 보인다
+    var lens = lensNow();
+    $('hudLabel').textContent = simpleName(frame) + (lens ? ' · ' + lens.name + ' 렌즈' : '');       // 줄 아래에는 간단한 이름 하나만(선글라스는 렌즈 색도). 추천 순위는 그림 위의 숫자로 보인다
+    sunSync();
     var colors = $('hudColors');
     colors.textContent = '';
     if (!frame.product) frame.colors.forEach(function (key) {
@@ -2224,14 +2331,14 @@
   function infoOf(p) {
     var o = shopInfo[p.id] || {};
     return {
-      name: typeof o.name === 'string' && o.name.trim() ? o.name.trim().slice(0, 40) : p.brand + ' ' + p.model,
+      name: typeof o.name === 'string' && o.name.trim() ? o.name.trim().slice(0, 40) : (p.brand ? p.brand + ' ' : '') + p.model,
       price: o.price === '' ? null : (typeof o.price === 'number' && o.price > 0 && isFinite(o.price) ? o.price : p.price),   // '' 는 가격을 지운 것
       photo: typeof o.photo === 'string' && o.photo.indexOf('data:image/') === 0 ? o.photo : (p.thumb || '')
     };
   }
   function railPics() {
     Array.prototype.forEach.call($('hudRail').children, function (b) {
-      var p = Goods.byId(b.getAttribute('data-id')), im = b.querySelector('img');
+      var p = goodsById(b.getAttribute('data-id')), im = b.querySelector('img');
       if (!p || !im) return;
       var src = infoOf(p).photo;
       if (src && im.getAttribute('src') !== src) im.setAttribute('src', src);
@@ -2239,8 +2346,9 @@
   }
   /* 찍은 뒤 화면: 가운데 둥근 단추를 누르면 그림이 멈추고, 아래 단추들이 있던 자리에 고른 안경의 사진·제품명·가격이 나온다 */
   function shotFill() {
-    var frame = Frames.byId(state.frameId), p = Goods.byId(frame.id), info = p ? infoOf(p) : { name: frame.name, price: null, photo: '' };
-    var pic = $('shotPic');
+    var frame = Frames.byId(state.frameId), p = goodsById(frame.id), info = p ? infoOf(p) : { name: frame.name, price: null, photo: '' };
+    var pic = $('shotPic'), lens = lensNow();
+    if (lens && p && SunGoods && SunGoods.byId(p.id)) info.photo = sunPic(p, lens);       // 선글라스는 지금 렌즈 색으로 그린 그림
     if (info.photo) pic.setAttribute('src', info.photo);
     setHidden(pic, !info.photo);
     $('shotName').textContent = info.name;
@@ -2248,6 +2356,7 @@
     var rank = p ? $('hudRail').querySelector('[data-id="' + p.id + '"] em') : null, res = tone && tone.res, pick = $('shotTone');
     pick.textContent = rank && rank.textContent ? (res && !(res.pc && res.unsure) ? res.name + ' 톤 ' : '') + '추천 ' + rank.textContent + '위' : '';
     setHidden(pick, !pick.textContent);
+    if (lens) kind += ' · ' + lens.name + ' 렌즈 ' + Math.round(lens.dens * 100) + '%';       // 선글라스는 렌즈 색과 농도도
     $('shotKind').textContent = kind;
     $('shotPrice').textContent = info.price ? won(info.price) : '';
     var line = $('shotLine'), sub = $('heroPillMm').textContent, note = $('heroNote').textContent;
@@ -2302,7 +2411,7 @@
   function adminBuild() {
     var list = $('adminList');
     list.textContent = '';
-    Goods.LIST.forEach(function (p) {
+    Goods.LIST.concat(SunGoods ? SunGoods.LIST : []).forEach(function (p) {
       var info = infoOf(p), pic = h('img', { class: 'admin-pic', alt: '' });
       if (info.photo) pic.setAttribute('src', info.photo);
       var name = h('input', { type: 'text', maxlength: '40', autocomplete: 'off', 'data-k': 'name', value: info.name });
@@ -2335,7 +2444,7 @@
   function adminChange(e) {
     var t = e.target, item = t.closest ? t.closest('.admin-item') : null;
     if (!item) return;
-    var id = item.getAttribute('data-id'), p = Goods.byId(id), k = t.getAttribute('data-k'), o = shopInfo[id] || (shopInfo[id] = {});
+    var id = item.getAttribute('data-id'), p = goodsById(id), k = t.getAttribute('data-k'), o = shopInfo[id] || (shopInfo[id] = {});
     if (k === 'name') {
       var v = t.value.trim().slice(0, 40);
       if (!v || v === p.brand + ' ' + p.model) delete o.name; else o.name = v;
@@ -2431,6 +2540,11 @@
     document.addEventListener('visibilitychange', camBack);
     tap('hudBefore', function () { stopBlink(); toggleBlink(); });
     tap('hudShot', takeShot);
+    tap('hudSun', sunNext);
+    $('wearTabs').addEventListener('click', function (e) { var b = e.target.closest('button'); if (b) setWear(b.getAttribute('data-wear')); });
+    $('sunPicks').addEventListener('click', function (e) { var c = e.target.closest('button'); if (c) sunSet(c.getAttribute('data-tint')); });
+    $('sunDens').addEventListener('input', function (e) { sunSet(null, +e.target.value, true); });
+    $('sunDens').addEventListener('change', function (e) { sunSet(null, +e.target.value); });
     tap('shotBack', endShot);
     tap('shotSave', saveImage);
     tap('adminGo', adminTry);
@@ -2462,8 +2576,8 @@
     });
     $('hudRail').addEventListener('click', function (e) {
       var b = e.target.closest('button'); if (!b) return;
-      var p = Goods.byId(b.getAttribute('data-id'));
-      framePicked = true;
+      var p = goodsById(b.getAttribute('data-id'));
+      wearPicked[wear] = true;
       pickFrame(b.getAttribute('data-id'), p && p.color);
     });
     $('hudColors').addEventListener('click', function (e) {
@@ -2567,7 +2681,7 @@
 
     on('frameGrid', 'click', function (e) {
       var b = e.target.closest('button'); if (!b) return;
-      framePicked = true;
+      wearPicked[wear] = true;
       pickFrame(b.getAttribute('data-id'));
     });
     on('colorRow', 'click', function (e) {
@@ -2698,7 +2812,9 @@
       $('recoSlot').appendChild($('recoPanel'));
     }
     buildControls();
+    sunThumbs();
     buildRail();
+    wearSync();
     wire();
     syncUI();
     $('calibNote').textContent = calibText();

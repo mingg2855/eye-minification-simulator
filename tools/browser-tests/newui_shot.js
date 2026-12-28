@@ -109,7 +109,7 @@ const { chromium } = require('playwright-core');
   ok('틀린 비밀번호로는 안 열린다', a.lock && !a.body && /달라요/.test(a.msg), a.msg);
   await page.fill('#adminPw', '0000'); await page.press('#adminPw', 'Enter'); await page.waitForTimeout(300);
   a = await admin();
-  ok('0000 을 넣으면 열리고 안경테 8종이 나온다', !a.lock && a.body && a.items === 8, a.rows);
+  ok('0000 을 넣으면 열리고 안경테 8종과 선글라스 5종이 나온다', !a.lock && a.body && a.items === 13 && a.rows.map(r => r.split(':')[0]).join() === 's1,s2,s3,s4,s5,s6,s7,s8,g1,g2,g3,g4,g5', a.rows);
   await shot('2admin');
   const row = '#adminList [data-id="' + id + '"] ';
   await page.fill(row + '[data-k="name"]', '시험 안경 A-100'); await page.dispatchEvent(row + '[data-k="name"]', 'change');
@@ -167,6 +167,59 @@ const { chromium } = require('playwright-core');
   ok('돌아오면 카메라 화면(장면 전체)', !p.open && p.hidden === 'visible,visible' && p.cv.w === full.w && p.cv.h === full.h, p.cv);
   await shoot();
   ok('돌아온 뒤에도 찍힌다', (await panel()).open);
+  await page.click('#shotBack');
+
+  // 8. 선글라스(12/28): 선글라스를 쓰고 찍으면 정보 칸에 선글라스 그림·이름·렌즈 색이 나오고, 저장한 사진에도 어두운 렌즈가 담긴다
+  await page.waitForTimeout(500);
+  const eyeBand = buf => page.evaluate(async b64 => {         // 저장한 사진을 가로 띠(가로 가운데 60%, 높이 25%)로 훑어 띠마다 어두운 화소의 몫을 낸다. 얼굴이 화면 위쪽에 있으면 눈이 사진 위쪽에 오므로 띠를 5%씩 내려 가며 본다
+    const im = new Image(); im.src = 'data:image/png;base64,' + b64; await im.decode();
+    const W = 200, H = Math.round(200 * im.height / im.width), c = document.createElement('canvas'); c.width = W; c.height = H;
+    const x = c.getContext('2d'); x.drawImage(im, 0, 0, W, H);
+    const d = x.getImageData(0, 0, W, H).data, out = [];
+    for (let top = 0.05; top < 0.46; top += 0.05) {
+      let n = 0, dark = 0;
+      for (let yy = Math.round(H * top); yy < Math.round(H * (top + 0.25)); yy++) for (let xx = Math.round(W * 0.2); xx < Math.round(W * 0.8); xx++) { const i = (yy * W + xx) * 4; n++; if (0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2] < 80) dark++; }
+      out.push(+(dark / n).toFixed(3));
+    }
+    return out;
+  }, buf.toString('base64'));
+  const glassesDark = await eyeBand(require('fs').readFileSync('out/nus_' + tag + '_card.png'));       // 3번에서 저장한, 안경을 쓴 사진
+  await page.click('#wearTabs [data-wear="sun"]'); await page.waitForTimeout(900);
+  await page.click('#hudRail [data-id="g2"]'); await page.waitForTimeout(600);
+  await page.click('#hudSun'); await page.waitForTimeout(500);                                          // 스모크 → 브라운
+  ok('선글라스로 바꾼 뒤에도 찍힌다', await shoot());
+  p = await panel();
+  const sp = await page.evaluate(() => { const on = document.querySelector('#hudRail [aria-pressed="true"]'), g = window.Sun.byId(on.getAttribute('data-id'));
+    return { model: g.model, short: g.short, A: g.A, DBL: g.DBL, railPic: on.querySelector('img').getAttribute('src'), shotPic: document.getElementById('shotPic').getAttribute('src') || '' }; });
+  ok('정보 칸에 선글라스 이름이 나온다', p.id === 'g2' && p.name === sp.model, p.name);
+  ok('둘째 줄은 간단한 이름 · 크기 · 렌즈 색과 농도', p.kind === sp.short + ' · 크기 약 ' + sp.A + '□' + sp.DBL + ' · 브라운 렌즈 80%', p.kind);
+  ok('선글라스 가격은 관리자 칸에서 넣기 전까지 빈칸', p.price === '', p.price);
+  ok('선글라스 그림은 고른 렌즈 색으로 그린 그림이고 고르는 줄의 그림과 같다', /^data:image\//.test(sp.shotPic) && sp.shotPic === sp.railPic, sp.shotPic.slice(0, 22));
+  ok('도수와 결과 한 줄은 선글라스에서도 같이 나온다', /^도수 .+ · 눈/.test(p.line), p.line);
+  await shot('4sun_shot');
+  const [dl2] = await Promise.all([page.waitForEvent('download', { timeout: 20000 }), page.click('#shotSave')]);
+  await dl2.saveAs('out/nus_' + tag + '_sun.png'); await page.waitForTimeout(300);
+  const png2 = require('fs').readFileSync('out/nus_' + tag + '_sun.png'), sunDark = await eyeBand(png2), sw = png2.readUInt32BE(16), sh = png2.readUInt32BE(20);
+  const more = Math.max.apply(null, sunDark.map((v, i) => v - glassesDark[i]));                        // 같은 띠끼리 견줘 가장 많이 어두워진 띠
+  ok('저장한 사진(4:5)에도 어두운 렌즈가 담긴다', sw >= 720 && sw <= 1600 && Math.abs(sw / sh - 0.8) < 0.01 && more > 0.12, { w: sw, h: sh, 안경: glassesDark.join(' '), 선글라스: sunDark.join(' '), 차이: +more.toFixed(3) });
+  await page.click('#shotBack'); await page.waitForTimeout(600);
+  // 관리자 칸에서 선글라스의 제품명·가격도 넣을 수 있다
+  await page.click('#hudMore'); await page.waitForTimeout(700);
+  await page.evaluate(() => { const d = document.getElementById('adminCard'); d.open = true; d.scrollIntoView({ block: 'start' }); });
+  await page.waitForTimeout(300);
+  await page.fill('#adminPw', '0000'); await page.press('#adminPw', 'Enter'); await page.waitForTimeout(300);
+  const srow = '#adminList [data-id="g2"] ';
+  await page.fill(srow + '[data-k="name"]', '시험 선글라스 S-1'); await page.dispatchEvent(srow + '[data-k="name"]', 'change');
+  await page.fill(srow + '[data-k="price"]', '89000'); await page.dispatchEvent(srow + '[data-k="price"]', 'change');
+  await page.waitForTimeout(200);
+  await page.click('#sheetClose'); await page.waitForTimeout(700);
+  ok('관리자 칸을 닫은 뒤에도 찍힌다', await shoot());
+  p = await panel();
+  ok('관리자 칸에서 넣은 선글라스 제품명·가격이 찍은 뒤 화면에 보인다', p.id === 'g2' && p.name === '시험 선글라스 S-1' && p.price === '89,000원', { name: p.name, price: p.price });
+  await page.click('#shotBack'); await page.waitForTimeout(400);
+  await page.click('#wearTabs [data-wear="glasses"]'); await page.waitForTimeout(600);
+  await shoot(); p = await panel();
+  ok('안경으로 돌아와 찍으면 다시 안경 정보(렌즈 색 없음)', /^s\d$/.test(p.id) && !/렌즈/.test(p.kind), p.kind);
   await page.click('#shotBack');
 
   console.log(logs.length ? logs.join('\n') : 'no console errors');
