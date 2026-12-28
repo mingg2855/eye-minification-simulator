@@ -353,7 +353,8 @@
       if (typeof console !== 'undefined') console.error(err);
     }
     if (cam !== c) return;                                      // onFrame 안에서 꺼졌다
-    var t1 = performance.now(), ms = t1 - t0;
+    var t1 = performance.now(), ms = Math.max(0, t1 - t0 - (c.aside || 0));       // 가끔 하는 다른 일(얼굴 색 재기)에 든 시간은 뺀다. 속도 맞추기가 그 때문에 화질을 낮추지 않게
+    c.aside = 0;
     c.ms += (ms - c.ms) * (c.frames ? 0.1 : 1);
     if (c.tPrev) { var gap = t0 - c.tPrev; if (gap > 0) c.fps += (1000 / gap - c.fps) * (c.frames > 1 ? 0.1 : 1); }
     c.tPrev = t0; c.frames++;
@@ -437,6 +438,8 @@
     x.setTransform(1, 0, 0, 1, 0, 0);
     return c;
   }
+  /* 장면을 처리하는 도중에 한 다른 일의 시간을 알려 준다(그 장면의 시간에서 뺀다) */
+  function aside(ms) { if (cam && ms > 0) cam.aside = (cam.aside || 0) + ms; }
   function stats() {
     return cam ? { fps: cam.fps, ms: cam.ms, width: cam.canvas.width, height: cam.canvas.height, scale: cam.k, frames: cam.frames, engine: cam.engine,
       every: cam.every, msDet: cam.msDet, msRest: cam.msRest } : null;
@@ -444,6 +447,6 @@
 
   return {
     Smoother: Smoother, Tracker: Tracker, SMOOTH: SMOOTH,
-    supported: supported, active: active, start: start, stop: stop, snapshot: snapshot, stats: stats, force: force
+    supported: supported, active: active, start: start, stop: stop, snapshot: snapshot, stats: stats, force: force, aside: aside
   };
 });

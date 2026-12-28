@@ -171,6 +171,7 @@
                 <b id="shotName"></b>
                 <span id="shotKind"></span>
                 <strong id="shotPrice"></strong>
+                <em class="shot-tone" id="shotTone" hidden></em>
               </div>
             </div>
             <p class="shot-line" id="shotLine"></p>
@@ -274,6 +275,20 @@
         </details>
       </section>
 
+      <!-- 어울리는 톤(새 화면): 얼굴의 피부·머리·눈 색으로 구한 네 계절의 비중. 화면의 톤 한 줄을 누르면 이 칸이 보인다 -->
+      <section class="card step tone-card" id="toneCard">
+        <div class="step-head">
+          <h2>어울리는 톤</h2>
+          <div class="head-right">
+            <p class="now" id="toneNow" role="status"></p>
+            <button type="button" class="btn btn-quiet btn-link" id="toneRetry" hidden>다시 재기</button>
+          </div>
+        </div>
+        <div class="tone-body" id="toneBody"></div>
+        <p class="fine tone-tip">하얀 빛(낮 햇빛이나 흰 형광등)에서 재야 잘 맞아요. 노란 조명 아래에서는 결과가 달라질 수 있어요.</p>
+        <p class="fine">얼굴의 피부·머리·눈 색으로 어림한 추천이라, 전문가가 색 천을 대 보고 정하는 것과는 다를 수 있어요. 사진은 기기 밖으로 나가지 않아요.</p>
+      </section>
+
       <section class="card step" id="lensCard">
         <div class="step-head">
           <h2><b>3</b>렌즈</h2>
@@ -298,7 +313,7 @@
         </div>
         <div class="row"><button type="button" class="btn btn-primary" id="btnTone">내게 어울리는 테 찾기</button></div>
         <div id="recoSlot"></div>
-        <p class="fine">얼굴 색(피부·눈썹·눈동자)으로 퍼스널컬러를 어림해요. 조명에 따라 달라질 수 있어요.</p>
+        <p class="fine">얼굴 색(피부·머리·눈)으로 어울리는 톤을 어림해요. 하얀 빛에서 재야 잘 맞고, 노란 조명 아래에서는 결과가 달라질 수 있어요.</p>
       </section>
 
       <details class="card more">
@@ -586,6 +601,7 @@
 <script src="js/live.js"></script>
 <script src="js/iris-measure.js"></script>
 <script src="js/tone.js"></script>
+<script src="js/personal-color.js"></script>
 <script src="js/skin.js"></script>
 <script src="js/charts.js"></script>
 <script src="js/app.js"></script>
